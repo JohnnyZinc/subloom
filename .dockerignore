@@ -1,0 +1,25 @@
+# 本地环境与凭据，绝不进入构建上下文
+.git
+.github
+.data
+data
+.env
+.venv
+
+# 开发与测试文件
+__pycache__
+**/__pycache__
+*.pyc
+*.pyo
+*.log
+.DS_Store
+node_modules
+tests
+tests-js
+web
+
+# 非运行时文件
+README.md
+docker-compose.yml
+.dockerignore
+.gitignore

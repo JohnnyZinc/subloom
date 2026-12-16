@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Subloom：把多个机场订阅合并为一份可用的 Mihomo 配置，自动提取节点和节点域名 DNS 例外。">
+  <title>Subloom · 多订阅 Mihomo 配置生成器</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23b9f26d'/%3E%3Cpath d='M16 23h28M16 32h20M16 41h28' stroke='%2311180b' stroke-width='5' stroke-linecap='round'/%3E%3Ccircle cx='44' cy='32' r='4.5' fill='%2311180b'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="page">
+    <header class="site-header">
+      <a class="brand" href="./" aria-label="Subloom 首页">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <path d="M7 10h18M7 16h12M7 22h18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+            <circle cx="21" cy="16" r="2.7" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="brand-copy">
+          <strong>Subloom</strong>
+          <small>SUBSCRIPTION CONFIG STUDIO</small>
+        </span>
+      </a>
+      <div class="header-side">
+        <span class="badge badge-quiet">
+          <span class="live-dot" aria-hidden="true"></span>
+          本地解析与生成
+        </span>
+        <a class="round-link" href="#notes" aria-label="查看说明" title="查看说明">?</a>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero" aria-labelledby="hero-title">
+        <p class="eyebrow">
+          <span>MIHOMO / YAML</span>
+          <span class="eyebrow-line" aria-hidden="true"></span>
+          <span>v0.1</span>
+        </p>
+        <h1 id="hero-title">
+          把多个机场订阅，<br>
+          <span class="gradient-text">收拢成一份配置。</span>
+        </h1>
+        <p class="hero-copy">
+          自动汇总节点、处理重名，并从每条订阅中提取节点域名专用的 DNS 策略。
+          策略组与分流规则先给出一套可以直接使用的轻量模板。
+        </p>
+      </section>
+
+      <section class="workspace" aria-label="配置生成工作区">
+        <article class="panel input-panel">
+          <header class="panel-header">
+            <div class="section-title">
+              <span class="step-index">01</span>
+              <div>
+                <h2>订阅来源</h2>
+                <p>每行粘贴一个订阅链接</p>
+              </div>
+            </div>
+            <button class="text-button" id="clearBtn" type="button">清空</button>
+          </header>
+
+          <label class="field-label" for="subscriptionUrls">订阅链接</label>
+          <div class="url-field">
+            <textarea
+              id="subscriptionUrls"
+              name="subscriptionUrls"
+              rows="6"
+              spellcheck="false"
+              autocomplete="off"
+              autocapitalize="off"
+              placeholder="https://example.com/api/v1/client/subscribe?token=...&#10;https://another.example.com/sub/..."
+              aria-describedby="urlCountHint"
+            ></textarea>
+            <div class="url-field-meta">
+              <span id="urlCount" aria-live="polite">0 条链接</span>
+              <span id="urlCountHint">不写入浏览器存储</span>
+            </div>
+          </div>
+
+          <div class="transport-card is-checking" id="transportCard" role="status">
+            <span class="transport-symbol" id="transportSymbol" aria-hidden="true">…</span>
+            <div class="transport-copy">
+              <strong id="transportTitle">正在检测取订通道…</strong>
+              <p id="transportDescription">正在确认页面是否由本地取订服务提供。</p>
+            </div>
+          </div>
+
+          <details class="advanced">
+            <summary>
+              <span>取订设置</span>
+              <span class="advanced-preview" id="uaPreview">clash.meta/1.19.35</span>
+            </summary>
+            <div class="advanced-body">
+              <label class="field-label" for="userAgent">User-Agent</label>
+              <input
+                id="userAgent"
+                name="userAgent"
+                type="text"
+                value="clash.meta/1.19.35"
+                spellcheck="false"
+                autocomplete="off"
+                aria-describedby="uaHelp"
+              >
+              <p class="field-help" id="uaHelp">
+                机场常根据 User-Agent 返回 Clash/Mihomo YAML。浏览器直连无法修改此请求头，使用取订代理时才会发送该值。
+              </p>
+            </div>
+          </details>
+
+          <button class="primary-button" id="generateBtn" type="button">
+            <span class="button-spinner" aria-hidden="true"></span>
+            <span id="generateBtnLabel">生成配置</span>
+            <svg class="button-arrow" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M5 12h13M13 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+
+          <div class="summary" id="summary" hidden aria-live="polite">
+            <div class="summary-item">
+              <strong id="statSources">0</strong>
+              <span>来源</span>
+            </div>
+            <div class="summary-item">
+              <strong id="statNodes">0</strong>
+              <span>代理条目</span>
+            </div>
+            <div class="summary-item">
+              <strong id="statDns">0</strong>
+              <span>DNS 例外</span>
+            </div>
+          </div>
+
+          <ul class="source-list" id="sourceList" aria-live="polite" aria-label="订阅解析结果"></ul>
+
+          <div class="issues" id="issues" hidden>
+            <div class="issues-title">
+              <span class="issues-mark" aria-hidden="true">!</span>
+              <strong>解析提示</strong>
+              <span id="issueCount"></span>
+            </div>
+            <ul id="issueList"></ul>
+          </div>
+        </article>
+
+        <article class="panel output-panel" aria-labelledby="output-title">
+          <header class="panel-header">
+            <div class="section-title">
+              <span class="step-index">02</span>
+              <div>
+                <h2 id="output-title">配置输出</h2>
+                <p id="outputSubtitle">等待生成</p>
+              </div>
+            </div>
+            <div class="output-actions">
+              <button class="soft-button" id="copyBtn" type="button" disabled>
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="8" y="8" width="11" height="11" rx="2" stroke="currentColor" stroke-width="1.7"/>
+                  <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                </svg>
+                复制
+              </button>
+              <button class="soft-button" id="downloadBtn" type="button" disabled>
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M12 4v11m0 0 4-4m-4 4-4-4M5 20h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                下载 YAML
+              </button>
+            </div>
+          </header>
+
+          <div class="output-state empty-state" id="outputEmpty">
+            <div class="ghost-window" aria-hidden="true">
+              <div class="ghost-bar">
+                <span class="ghost-dots"><i></i><i></i><i></i></span>
+                <span class="ghost-file">config.yaml</span>
+              </div>
+              <div class="ghost-line">
+                <span class="ghost-key">proxies:</span>
+                <span class="ghost-value">来自订阅的节点</span>
+              </div>
+              <div class="ghost-line">
+                <span class="ghost-key">dns:</span>
+                <span class="ghost-value">共享基础 + 节点域名例外</span>
+              </div>
+              <div class="ghost-line">
+                <span class="ghost-key">proxy-groups:</span>
+                <span class="ghost-value">可继续扩展的自定义策略</span>
+              </div>
+              <div class="ghost-line">
+                <span class="ghost-key">rules:</span>
+                <span class="ghost-value">轻量占位模板</span>
+              </div>
+              <div class="ghost-cursor" aria-hidden="true"></div>
+            </div>
+            <h3>配置会出现在这里</h3>
+            <p>输入订阅链接并点击“生成配置”。页面会把节点、DNS 例外与占位策略组、规则一起合并成完整的 Mihomo YAML。</p>
+          </div>
+
+          <div class="output-state loading-state" id="outputLoading" hidden>
+            <span class="big-spinner" aria-hidden="true"></span>
+            <h3 id="loadingTitle">正在读取订阅…</h3>
+            <p id="loadingText">节点与 DNS 例外会在浏览器内解析。</p>
+            <div class="progress-track" aria-hidden="true">
+              <span id="loadingBar"></span>
+            </div>
+          </div>
+
+          <div class="output-content" id="outputContent" hidden>
+            <div class="code-topbar">
+              <div class="code-file">
+                <span class="code-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span>config.yaml</span>
+              </div>
+              <span class="code-meta" id="outputMeta"></span>
+            </div>
+            <pre class="code-view" id="codeView" tabindex="0" aria-label="生成的 Mihomo 配置"><code id="outputCode"></code></pre>
+            <div class="code-footer">
+              <span>YAML · Mihomo</span>
+              <span id="outputFootMeta"></span>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <section class="notes" id="notes" aria-label="实现说明">
+        <article class="note-card">
+          <span class="note-number">01</span>
+          <h3>节点完整合并</h3>
+          <p>协议字段原样保留。不同机场出现同名节点时自动追加序号，不静默丢弃。</p>
+        </article>
+        <article class="note-card">
+          <span class="note-number">02</span>
+          <h3>DNS 例外按来源提取</h3>
+          <p>只迁移匹配节点域名的解析策略。两个来源对同一域名给出不同解析器时，停止生成并提示冲突。</p>
+        </article>
+        <article class="note-card">
+          <span class="note-number">03</span>
+          <h3>自定义留给下一步</h3>
+          <p>当前策略组与规则是占位模板；配置构建器已把两者做成可传入的覆盖项，方便后续加编辑器。</p>
+        </article>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <span>Subloom · 为 Clash Verge Rev / Mihomo 生成配置</span>
+      <span>生成的 YAML 包含节点凭据，请勿公开分享。</span>
+    </footer>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+.venv/
+node_modules/
+__pycache__/
+*.pyc
+extracted*.yaml
+subloom-config.yaml
+.data/
+data/
+.env
+.DS_Store

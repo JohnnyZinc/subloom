@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Subloom 管理控制台：汇总机场订阅、整理节点、编排策略与生成配置。">
+  <title>Subloom Console</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23b9f26d'/%3E%3Cpath d='M16 23h28M16 32h20M16 41h28' stroke='%2311180b' stroke-width='5' stroke-linecap='round'/%3E%3Ccircle cx='44' cy='32' r='4.5' fill='%2311180b'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="boot-screen" id="bootScreen">
+    <span class="brand-mark brand-mark-large" aria-hidden="true">
+      <svg viewBox="0 0 32 32" fill="none">
+        <path d="M7 10h18M7 16h12M7 22h18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+        <circle cx="21" cy="16" r="2.7" fill="currentColor"/>
+      </svg>
+    </span>
+    <span class="boot-spinner" aria-hidden="true"></span>
+    <p>正在连接 Subloom…</p>
+  </div>
+
+  <section class="login-view" id="loginView" hidden aria-labelledby="loginHeading">
+    <div class="login-glow login-glow-a" aria-hidden="true"></div>
+    <div class="login-glow login-glow-b" aria-hidden="true"></div>
+
+    <div class="login-brand-pane">
+      <a class="brand" href="./" aria-label="Subloom">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <path d="M7 10h18M7 16h12M7 22h18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+            <circle cx="21" cy="16" r="2.7" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="brand-copy">
+          <strong>Subloom</strong>
+          <small>SUBSCRIPTION CONFIG STUDIO</small>
+        </span>
+      </a>
+
+      <div class="login-hero">
+        <p class="eyebrow"><span>PRIVATE CONFIG CONSOLE</span><span class="eyebrow-line"></span></p>
+        <h1>订阅、节点与策略，<br><span class="gradient-text">一处编排。</span></h1>
+        <p class="login-lead">把机场订阅汇入同一个工作台，整理节点，编排策略，最终生成一份可以交给客户端使用的配置。</p>
+      </div>
+
+      <div class="login-points" aria-label="控制台能力">
+        <div class="login-point">
+          <span>01</span>
+          <div><strong>订阅集中管理</strong><small>自定义 UA、取订方式与节点处理规则</small></div>
+        </div>
+        <div class="login-point">
+          <span>02</span>
+          <div><strong>节点清晰可见</strong><small>按机场、协议、地区快速筛选</small></div>
+        </div>
+        <div class="login-point">
+          <span>03</span>
+          <div><strong>为配置发布而生</strong><small>策略、分流、基础配置将在后续页面接入</small></div>
+        </div>
+      </div>
+
+      <p class="login-footnote">LOCAL-FIRST · LAN ACCESS · <span>SUBSCRIPTION WORKSPACE</span></p>
+    </div>
+
+    <div class="login-form-pane">
+      <form class="login-card" id="loginForm" novalidate>
+        <p class="login-kicker">WELCOME BACK</p>
+        <h2 id="loginHeading">登录控制台</h2>
+        <p class="login-card-desc">使用管理员账号继续管理订阅和节点。</p>
+
+        <div class="login-field">
+          <label class="field-label" for="loginUsername">用户名</label>
+          <div class="login-input-wrap">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.6"/>
+              <path d="M5 20c.8-3.2 3.4-5 7-5s6.2 1.8 7 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+            <input class="text-input" id="loginUsername" name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="输入管理员用户名" required>
+          </div>
+        </div>
+
+        <div class="login-field">
+          <label class="field-label" for="loginPassword">密码</label>
+          <div class="login-input-wrap">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="5" y="10" width="14" height="10" rx="2.5" stroke="currentColor" stroke-width="1.6"/>
+              <path d="M8 10V7a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+            <input class="text-input" id="loginPassword" name="password" type="password" autocomplete="current-password" placeholder="输入登录密码" required>
+            <button class="password-toggle" id="togglePassword" type="button" aria-label="显示密码">显示</button>
+          </div>
+        </div>
+
+        <div class="form-error" id="loginError" role="alert" hidden></div>
+
+        <button class="login-submit" id="loginSubmit" type="submit">
+          <span class="button-spinner" aria-hidden="true"></span>
+          <span id="loginSubmitLabel">进入控制台</span>
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M5 12h13M13 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+
+        <div class="login-card-foot">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span>会话保存在 HttpOnly Cookie 中 · 仅建议在可信局域网使用</span>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <div class="app-shell" id="appShell" hidden>
+    <aside class="sidebar" id="sidebar" aria-label="主导航">
+      <div class="sidebar-brand">
+        <a class="brand" href="#/home" aria-label="Subloom 控制台首页">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none">
+              <path d="M7 10h18M7 16h12M7 22h18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+              <circle cx="21" cy="16" r="2.7" fill="currentColor"/>
+            </svg>
+          </span>
+          <span class="brand-copy">
+            <strong>Subloom</strong>
+            <small>CONTROL CONSOLE</small>
+          </span>
+        </a>
+        <span class="console-chip">CONSOLE</span>
+      </div>
+
+      <div class="sidebar-scroll">
+        <p class="nav-label">工作台</p>
+        <nav class="nav-group" aria-label="工作台">
+          <a class="nav-item" href="#/home" data-route="/home">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1v-9.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+            </svg>
+            <span>概览</span>
+          </a>
+          <a class="nav-item" href="#/subscriptions" data-route="/subscriptions">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="4" y="5" width="16" height="5" rx="1.6" stroke="currentColor" stroke-width="1.7"/>
+              <rect x="4" y="14" width="16" height="5" rx="1.6" stroke="currentColor" stroke-width="1.7"/>
+              <path d="M7.5 7.5h.01M7.5 16.5h.01" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+            </svg>
+            <span>订阅管理</span>
+            <span class="nav-count" id="navSubscriptionCount" hidden></span>
+          </a>
+          <a class="nav-item" href="#/nodes" data-route="/nodes">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="6" cy="12" r="2.4" stroke="currentColor" stroke-width="1.7"/>
+              <circle cx="18" cy="6" r="2.4" stroke="currentColor" stroke-width="1.7"/>
+              <circle cx="18" cy="18" r="2.4" stroke="currentColor" stroke-width="1.7"/>
+              <path d="M8.2 11.1 15.8 6.9M8.2 12.9l7.6 4.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+            <span>节点管理</span>
+            <span class="nav-count" id="navNodeCount" hidden></span>
+          </a>
+        </nav>
+
+        <p class="nav-label nav-label-spaced">配置编排</p>
+        <nav class="nav-group" aria-label="配置编排">
+          <a class="nav-item" href="#/policies" data-route="/policies">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M5 7h14M5 12h9M5 17h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              <circle cx="18" cy="12" r="2" stroke="currentColor" stroke-width="1.7"/>
+              <circle cx="15" cy="17" r="2" stroke="currentColor" stroke-width="1.7"/>
+            </svg>
+            <span>策略与分流</span>
+          </a>
+          <a class="nav-item" href="#/base-config" data-route="/base-config">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M5 8h8M17 8h2M5 16h2M11 16h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              <circle cx="15" cy="8" r="2.2" stroke="currentColor" stroke-width="1.7"/>
+              <circle cx="9" cy="16" r="2.2" stroke="currentColor" stroke-width="1.7"/>
+            </svg>
+            <span>基础配置</span>
+          </a>
+          <a class="nav-item" href="#/deliver" data-route="/deliver">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 15V4m0 0L8 8m4-4 4 4M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>生成订阅</span>
+          </a>
+        </nav>
+      </div>
+
+      <div class="sidebar-foot">
+        <div class="sidebar-online">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span>控制台在线</span>
+          <span class="online-port">LAN</span>
+        </div>
+        <div class="user-card">
+          <span class="user-avatar" id="userAvatar" aria-hidden="true">A</span>
+          <span class="user-copy">
+            <strong id="userName">admin</strong>
+            <small>管理员</small>
+          </span>
+          <button class="logout-button" id="logoutBtn" type="button" title="退出登录" aria-label="退出登录">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M10 5H6.5A1.5 1.5 0 0 0 5 6.5v11A1.5 1.5 0 0 0 6.5 19H10M14 8l4 4-4 4m4-4H9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+    <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+
+    <div class="main-shell">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="mobile-menu-button" id="mobileMenuBtn" type="button" aria-label="打开导航" aria-controls="sidebar" aria-expanded="false">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <div class="breadcrumb">
+            <span class="crumb-root">控制台</span>
+            <span class="crumb-slash" aria-hidden="true">/</span>
+            <span class="crumb-current" id="topbarCrumb">概览</span>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <span class="network-pill"><span class="live-dot" aria-hidden="true"></span> 局域网控制台</span>
+        </div>
+      </header>
+      <main class="page-root" id="pageRoot" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <div class="drawer-layer" id="drawerOverlay" hidden>
+    <aside class="drawer" id="subscriptionDrawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true">
+      <div class="drawer-head">
+        <div>
+          <p class="eyebrow eyebrow-small"><span>SUBSCRIPTION SOURCE</span></p>
+          <h2 id="drawerTitle">添加订阅</h2>
+          <p id="drawerSubtitle">登记一个机场订阅，抓取并整理它的节点。</p>
+        </div>
+        <button class="icon-button" id="drawerClose" type="button" aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <form class="drawer-form" id="subscriptionForm" novalidate>
+        <div class="drawer-body">
+          <section class="form-block">
+            <div class="form-block-head"><span>01</span><h3>订阅信息</h3></div>
+            <div class="form-field">
+              <label class="field-label" for="subName">机场名 <em>必填</em></label>
+              <input class="text-input" id="subName" name="name" type="text" maxlength="48" autocomplete="off" placeholder="例如：云端机场">
+              <p class="field-help">用于节点重命名和节点来源展示，不超过 48 个字符。</p>
+            </div>
+            <div class="form-field">
+              <label class="field-label" for="subUrl">订阅链接 <em>必填</em></label>
+              <input class="text-input mono-input" id="subUrl" name="url" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://example.com/api/v1/client/subscribe?token=...">
+              <p class="field-help" id="urlHelp">需返回完整的 Clash/Mihomo YAML，支持 http/https。</p>
+            </div>
+            <div class="form-field">
+              <label class="field-label" for="subUa">下载 User-Agent</label>
+              <input class="text-input mono-input" id="subUa" name="user_agent" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="clash.meta/1.19.35">
+              <p class="field-help">由服务端在抓取订阅时发送。机场通常根据 UA 返回 Clash/Mihomo YAML。</p>
+            </div>
+          </section>
+
+          <section class="form-block">
+            <div class="form-block-head"><span>02</span><h3>取订方式</h3></div>
+            <label class="toggle-row" for="subUseProxy">
+              <span class="toggle-copy">
+                <strong>经代理获取订阅</strong>
+                <small id="proxyHelp">通过服务端配置的出站代理下载订阅；当前未配置。</small>
+              </span>
+              <span class="toggle">
+                <input id="subUseProxy" name="use_proxy" type="checkbox">
+                <span class="toggle-track" aria-hidden="true"></span>
+              </span>
+            </label>
+          </section>
+
+          <section class="form-block">
+            <div class="form-block-head"><span>03</span><h3>节点处理</h3></div>
+            <label class="toggle-row" for="subFilterInvalid">
+              <span class="toggle-copy">
+                <strong>过滤非法节点</strong>
+                <small>过滤端口异常、非 ASCII 凭据、指向本机/回环地址的节点，以及没有真实节点对应的推广信息假节点。</small>
+              </span>
+              <span class="toggle">
+                <input id="subFilterInvalid" name="filter_invalid" type="checkbox" checked>
+                <span class="toggle-track" aria-hidden="true"></span>
+              </span>
+            </label>
+            <label class="toggle-row" for="subDedupeEnabled">
+              <span class="toggle-copy">
+                <strong>节点去重</strong>
+                <small>按完整连接参数比对重复项：移除复制自真实节点的推广条目，只保留真实节点。开启后会随每次同步自动执行；也可以添加后点击订阅列表里的“节点去重”按钮立即清理。</small>
+              </span>
+              <span class="toggle">
+                <input id="subDedupeEnabled" name="dedupe_enabled" type="checkbox">
+                <span class="toggle-track" aria-hidden="true"></span>
+              </span>
+            </label>
+            <label class="toggle-row" for="subRenameEnabled">
+              <span class="toggle-copy">
+                <strong>重命名节点</strong>
+                <small>用机场名、地区或原节点名模板生成显示名；模板结果重名时会自动追加 01、02… 序号。</small>
+              </span>
+              <span class="toggle">
+                <input id="subRenameEnabled" name="rename_enabled" type="checkbox" checked>
+                <span class="toggle-track" aria-hidden="true"></span>
+              </span>
+            </label>
+            <div class="rename-settings" id="renameSettings">
+              <label class="field-label" for="subRenameTemplate">重命名模板</label>
+              <input class="text-input mono-input" id="subRenameTemplate" name="rename_template" type="text" maxlength="120" autocomplete="off" spellcheck="false" value="{airport} · {name}">
+              <div class="token-palette" id="renameTokenPalette" role="group" aria-label="点击插入占位符">
+                <button class="token-chip" type="button" data-token="{airport}">机场名 <code>{airport}</code></button>
+                <button class="token-chip" type="button" data-token="{name}">原节点名 <code>{name}</code></button>
+                <button class="token-chip" type="button" data-token="{protocol}">协议 <code>{protocol}</code></button>
+                <button class="token-chip" type="button" data-token="{flag}">地区旗帜 <code>{flag}</code></button>
+                <button class="token-chip" type="button" data-token="{region}">地区中文 <code>{region}</code></button>
+                <button class="token-chip" type="button" data-token="{region_en}">地区英文 <code>{region_en}</code></button>
+                <button class="token-chip" type="button" data-token="{region_code}">地区缩写 <code>{region_code}</code></button>
+              </div>
+              <p class="field-help">点击占位符可插入到光标位置；地区信息按原节点名识别，例如香港对应 <code>🇭🇰</code>、<code>香港</code>、<code>Hongkong</code>、<code>HK</code>。生成的节点名重复时会自动追加 <code>01</code>、<code>02</code>… 序号。</p>
+              <div class="rename-preview">
+                <span>预览</span>
+                <code id="renamePreview">测试机场 · 香港 01</code>
+              </div>
+            </div>
+          </section>
+
+          <div class="form-error" id="drawerError" role="alert" hidden></div>
+        </div>
+        <div class="drawer-foot">
+          <button class="btn btn-secondary" id="drawerCancel" type="button">取消</button>
+          <button class="btn btn-primary" id="drawerSubmit" type="submit">
+            <span class="button-spinner" aria-hidden="true"></span>
+            <span id="drawerSubmitLabel">添加并同步</span>
+          </button>
+        </div>
+      </form>
+    </aside>
+  </div>
+
+  <div class="drawer-layer" id="deliveryDrawerOverlay" hidden>
+    <aside class="drawer delivery-drawer" id="deliveryDrawer" role="dialog" aria-modal="true" aria-labelledby="deliveryDrawerTitle" aria-hidden="true">
+      <div class="drawer-head">
+        <div>
+          <p class="eyebrow eyebrow-small"><span>DELIVERY PROFILE</span></p>
+          <h2 id="deliveryDrawerTitle">新建生成订阅</h2>
+          <p id="deliveryDrawerSubtitle">选择节点来源、策略方案和基础配置，保存后生成订阅链接。</p>
+        </div>
+        <button class="icon-button" id="deliveryDrawerClose" type="button" aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <form class="drawer-form" id="deliveryDrawerForm" novalidate>
+        <div class="drawer-body">
+          <section class="form-block">
+            <div class="form-block-head"><span>01</span><h3>基本信息</h3></div>
+            <div class="form-field">
+              <label class="field-label" for="deliveryName">订阅名称 <em>必填</em></label>
+              <input class="text-input" id="deliveryName" type="text" maxlength="80" autocomplete="off" placeholder="例如：手机订阅">
+              <p class="field-help">用于在列表中区分不同的生成订阅，不超过 80 个字符。</p>
+            </div>
+            <div class="form-field">
+              <label class="field-label" for="deliveryDescription">说明（可选）</label>
+              <input class="text-input" id="deliveryDescription" type="text" maxlength="500" autocomplete="off" placeholder="用途或适用设备">
+            </div>
+          </section>
+
+          <section class="form-block">
+            <div class="form-block-head"><span>02</span><h3>绑定配置</h3></div>
+            <div class="form-field">
+              <label class="field-label" for="deliveryPolicyId">策略方案</label>
+              <select class="filter-control" id="deliveryPolicyId"></select>
+            </div>
+            <div class="form-field">
+              <label class="field-label" for="deliveryBaseConfigId">基础配置</label>
+              <select class="filter-control" id="deliveryBaseConfigId"></select>
+            </div>
+            <p class="field-help">保存后，订阅链接会随所选订阅同步、策略方案和基础配置的更新自动重新生成。</p>
+          </section>
+
+          <section class="form-block">
+            <div class="form-block-head"><span>03</span><h3>节点来源</h3></div>
+            <p class="field-help">至少选择一个订阅来源；生成时读取这些来源当前的全部节点和 DNS 例外。</p>
+            <div class="delivery-subscription-grid" id="deliveryDrawerSubscriptions"></div>
+          </section>
+
+          <section class="form-block delivery-drawer-preview-block" id="deliveryDrawerPreviewBlock" hidden>
+            <div class="form-block-head"><span>04</span><h3>已保存配置的生成结果</h3></div>
+            <p class="field-help">这里显示服务器已保存配置的生成结果；修改上方表单后请保存。</p>
+            <div id="deliveryDrawerPreview"></div>
+          </section>
+
+          <div class="form-error" id="deliveryDrawerError" role="alert" hidden></div>
+        </div>
+        <div class="drawer-foot">
+          <button class="btn btn-secondary delivery-drawer-delete" id="deliveryDrawerDelete" type="button" hidden>删除此订阅</button>
+          <button class="btn btn-secondary" id="deliveryDrawerCancel" type="button">取消</button>
+          <button class="btn btn-primary" id="deliveryDrawerSubmit" type="submit">
+            <span class="button-spinner" aria-hidden="true"></span>
+            <span id="deliveryDrawerSubmitLabel">创建生成订阅</span>
+          </button>
+        </div>
+      </form>
+    </aside>
+  </div>
+
+  <div class="modal-layer" id="confirmOverlay" hidden>
+    <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
+      <div class="confirm-icon" id="confirmIcon" aria-hidden="true">!</div>
+      <h2 id="confirmTitle">确认操作</h2>
+      <p id="confirmMessage"></p>
+      <div class="confirm-actions">
+        <button class="btn btn-secondary" id="confirmCancel" type="button">取消</button>
+        <button class="btn btn-danger" id="confirmOk" type="button">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-layer policy-modal-layer" id="policyOverlay" hidden>
+    <div class="policy-dialog" id="policyDialog" role="dialog" aria-modal="true" aria-labelledby="policyDialogTitle"></div>
+  </div>
+
+  <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="false"></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

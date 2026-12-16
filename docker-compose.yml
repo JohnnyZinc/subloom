@@ -1,0 +1,18 @@
+services:
+  subloom:
+    image: ${SUBLOOM_IMAGE:-ghcr.io/johnnyzinc/subloom:latest}
+    container_name: subloom
+    restart: unless-stopped
+    ports:
+      - "${SUBLOOM_PORT:-8787}:8787"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      SUBLOOM_ADMIN_USER: ${SUBLOOM_ADMIN_USER:-admin}
+      SUBLOOM_ADMIN_PASSWORD: ${SUBLOOM_ADMIN_PASSWORD:-}
+      SUBLOOM_FETCH_PROXY: ${SUBLOOM_FETCH_PROXY:-}
+      SUBLOOM_RULE_CATALOG_INTERVAL: ${SUBLOOM_RULE_CATALOG_INTERVAL:-86400}
+      SUBLOOM_GITHUB_TOKEN: ${SUBLOOM_GITHUB_TOKEN:-}
+    volumes:
+      - ./data:/data
