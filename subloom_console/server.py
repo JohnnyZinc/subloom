@@ -18,11 +18,10 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from . import __version__, auth, db
+from . import __version__, app_settings, auth, db
 from .fetcher import (
     DEFAULT_TIMEOUT,
     SubscriptionFetchError,
-    detect_system_proxy,
     validate_proxy_url,
 )
 from . import subscriptions as subscriptions_service
@@ -33,6 +32,7 @@ from . import deliveries as deliveries_service
 from .deliveries import DeliveryError
 from .policies import PolicyServiceError
 from .rule_catalog_sync import start_rule_catalog_sync_scheduler
+from .subscription_sync_scheduler import start_subscription_sync_scheduler
 from .subscriptions import SubscriptionServiceError
 
 
@@ -220,6 +220,11 @@ class ConsoleHandler(SimpleHTTPRequestHandler):
             raise ApiError(401, "登录已过期，请重新登录")
         return user
 
+    def _effective_fetch_proxy(self) -> Optional[str]:
+        return app_settings.resolve_fetch_proxy(
+            self.config.db_path, self.config.fetch_proxy
+        )
+
     def _session_cookie(self, token: str, max_age: int) -> str:
         return (
             f"{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Strict; "
@@ -307,21 +312,33 @@ class ConsoleHandler(SimpleHTTPRequestHandler):
                 return
             if path == "/api/meta":
                 self._require_user()
-                system_proxy = None if self.config.fetch_proxy else detect_system_proxy()
-                proxy_available = bool(self.config.fetch_proxy or system_proxy)
+                proxy_info = app_settings.get_proxy_info(
+                    self.config.db_path, self.config.fetch_proxy
+                )
                 self._send_json(
                     200,
                     {
                         "ok": True,
                         "version": __version__,
-                        "fetch_proxy_configured": proxy_available,
-                        "fetch_proxy_source": (
-                            "explicit"
-                            if self.config.fetch_proxy
-                            else "system"
-                            if proxy_available
-                            else None
-                        ),
+                        "fetch_proxy_configured": proxy_info["configured"],
+                        "fetch_proxy_source": proxy_info["source"],
+                    },
+                )
+                return
+            if path == "/api/settings":
+                self._require_user()
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "settings": {
+                            "proxy": app_settings.get_proxy_info(
+                                self.config.db_path, self.config.fetch_proxy
+                            ),
+                            "subscription_sync": app_settings.get_sync_state(
+                                self.config.db_path
+                            ),
+                        },
                     },
                 )
                 return
@@ -393,6 +410,13 @@ class ConsoleHandler(SimpleHTTPRequestHandler):
                             self.config.db_path
                         ),
                     },
+                )
+                return
+            if path == "/api/base-configs/default":
+                self._require_user()
+                self._send_json(
+                    200,
+                    {"ok": True, "config": base_configs_service.default_config()},
                 )
                 return
             match = BASE_CONFIG_ITEM_RE.fullmatch(path)
@@ -469,7 +493,7 @@ class ConsoleHandler(SimpleHTTPRequestHandler):
                 subscription = subscriptions_service.create_subscription(
                     self.config.db_path,
                     payload,
-                    fetch_proxy=self.config.fetch_proxy,
+                    fetch_proxy=self._effective_fetch_proxy(),
                     timeout=self.config.timeout,
                     allow_private=self.config.allow_private_targets,
                 )
@@ -481,7 +505,7 @@ class ConsoleHandler(SimpleHTTPRequestHandler):
             if path == "/api/subscriptions/sync-all":
                 subscriptions = subscriptions_service.sync_all_subscriptions(
                     self.config.db_path,
-                    fetch_proxy=self.config.fetch_proxy,
+                    fetch_proxy=self._effective_fetch_proxy(),
                     timeout=self.config.timeout,
                     allow_private=self.config.allow_private_targets,
                 )
@@ -520,7 +544,7 @@ class ConsoleHandler(SimpleHTTPRequestHandler):
                 subscription = subscriptions_service.dedupe_subscription(
                     self.config.db_path,
                     int(match.group(1)),
-                    fetch_proxy=self.config.fetch_proxy,
+                    fetch_proxy=self._effective_fetch_proxy(),
                     timeout=self.config.timeout,
                     allow_private=self.config.allow_private_targets,
                 )
@@ -531,7 +555,7 @@ class ConsoleHandler(SimpleHTTPRequestHandler):
                 subscription = subscriptions_service.sync_subscription(
                     self.config.db_path,
                     int(match.group(1)),
-                    fetch_proxy=self.config.fetch_proxy,
+                    fetch_proxy=self._effective_fetch_proxy(),
                     timeout=self.config.timeout,
                     allow_private=self.config.allow_private_targets,
                 )
@@ -540,7 +564,80 @@ class ConsoleHandler(SimpleHTTPRequestHandler):
             raise ApiError(404, "API 路径不存在")
 
         if method == "PUT":
-            self._require_user()
+            user = self._require_user()
+            if path == "/api/auth/account":
+                payload = self._read_json()
+                current_password = payload.get("current_password")
+                if not isinstance(current_password, str) or not current_password:
+                    raise ApiError(400, "请输入当前密码")
+                verified = auth.verify_login(
+                    self.config.db_path, user["username"], current_password
+                )
+                if verified is None or verified["id"] != user["id"]:
+                    raise ApiError(400, "当前密码不正确")
+                new_username = payload.get("username", user["username"])
+                if not isinstance(new_username, str):
+                    raise ApiError(400, "用户名必须是字符串")
+                new_password = payload.get("new_password")
+                if new_password is not None and not isinstance(new_password, str):
+                    raise ApiError(400, "新密码必须是字符串")
+                if new_password == "":
+                    new_password = None
+                try:
+                    updated_user = auth.update_account(
+                        self.config.db_path,
+                        user["id"],
+                        username=new_username,
+                        new_password=new_password,
+                    )
+                except ValueError as exc:
+                    raise ApiError(400, str(exc)) from None
+                token = auth.create_session(
+                    self.config.db_path, updated_user["id"]
+                )
+                self._send_json(
+                    200,
+                    {"ok": True, "user": updated_user},
+                    extra_headers=[
+                        (
+                            "Set-Cookie",
+                            self._session_cookie(token, auth.SESSION_TTL_SECONDS),
+                        )
+                    ],
+                )
+                return
+            if path == "/api/settings/proxy":
+                payload = self._read_json()
+                if "fetch_proxy_url" not in payload:
+                    raise ApiError(400, "缺少 fetch_proxy_url")
+                try:
+                    app_settings.set_fetch_proxy_url(
+                        self.config.db_path, payload.get("fetch_proxy_url")
+                    )
+                except ValueError as exc:
+                    raise ApiError(400, str(exc)) from None
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "proxy": app_settings.get_proxy_info(
+                            self.config.db_path, self.config.fetch_proxy
+                        ),
+                    },
+                )
+                return
+            if path == "/api/settings/subscription-sync":
+                payload = self._read_json()
+                try:
+                    sync_state = app_settings.set_sync_interval_hours(
+                        self.config.db_path, payload.get("interval_hours")
+                    )
+                except ValueError as exc:
+                    raise ApiError(400, str(exc)) from None
+                self._send_json(
+                    200, {"ok": True, "subscription_sync": sync_state}
+                )
+                return
             match = POLICY_ITEM_RE.fullmatch(path)
             if match:
                 payload = self._read_json()
@@ -573,7 +670,7 @@ class ConsoleHandler(SimpleHTTPRequestHandler):
                 self.config.db_path,
                 int(match.group(1)),
                 payload,
-                fetch_proxy=self.config.fetch_proxy,
+                fetch_proxy=self._effective_fetch_proxy(),
                 timeout=self.config.timeout,
                 allow_private=self.config.allow_private_targets,
             )
@@ -804,13 +901,31 @@ def main(argv: Optional[list] = None) -> int:
             interval_seconds=catalog_interval,
             initial_delay=2.0,
             timeout=30.0,
-            proxy_url=fetch_proxy,
+            proxy_resolver=lambda: app_settings.resolve_fetch_proxy(
+                db_path, fetch_proxy
+            ),
         )
         print(
             f"规则集目录自动更新：每 {catalog_interval} 秒检查一次"
             "（设置 SUBLOOM_RULE_CATALOG_INTERVAL=0 可关闭）",
             flush=True,
         )
+    start_subscription_sync_scheduler(
+        db_path,
+        timeout=args.timeout,
+        allow_private=args.allow_private_targets,
+        proxy_resolver=lambda: app_settings.resolve_fetch_proxy(
+            db_path, fetch_proxy
+        ),
+    )
+    sync_state = app_settings.get_sync_state(db_path)
+    if sync_state["interval_hours"]:
+        print(
+            f"订阅定时更新：每 {sync_state['interval_hours']} 小时执行一次",
+            flush=True,
+        )
+    else:
+        print("订阅定时更新：未启用（可在订阅管理中设置）", flush=True)
     if created_admin:
         print(
             f"已创建初始管理员: {created_admin['username']} / {created_admin['password']}",
@@ -821,13 +936,15 @@ def main(argv: Optional[list] = None) -> int:
                 f"初始密码同时保存在 {data_dir / 'initial_admin_password.txt'}（权限 0600）",
                 flush=True,
             )
-    system_proxy_available = bool(not fetch_proxy and detect_system_proxy())
-    if fetch_proxy:
+    proxy_info = app_settings.get_proxy_info(db_path, fetch_proxy)
+    if proxy_info["source"] == "saved":
+        proxy_status = "已通过页面设置（保存的代理）"
+    elif proxy_info["source"] == "explicit":
         proxy_status = "已显式配置（--fetch-proxy / SUBLOOM_FETCH_PROXY）"
-    elif system_proxy_available:
+    elif proxy_info["source"] == "system":
         proxy_status = "可用（将使用系统代理）"
     else:
-        proxy_status = "不可用（可在启动时设置 --fetch-proxy）"
+        proxy_status = "不可用（可在设置页面添加网络代理，或使用 --fetch-proxy）"
     print(f"订阅代理获取: {proxy_status}", flush=True)
     if args.host in ("0.0.0.0", "::"):
         print("注意：当前是 HTTP，局域网内可访问；请只在可信局域网中使用。", flush=True)

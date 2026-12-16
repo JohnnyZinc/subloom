@@ -10,7 +10,7 @@ import time
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import __version__, db
 from .fetcher import detect_system_proxy
@@ -245,6 +245,7 @@ def start_rule_catalog_sync_scheduler(
     initial_delay: float = 2.0,
     timeout: float = 30.0,
     proxy_url: Optional[str] = None,
+    proxy_resolver: Optional[Callable[[], Optional[str]]] = None,
 ) -> Optional[threading.Thread]:
     """后台线程：启动后尝试一次，之后按间隔检查是否到期。"""
 
@@ -256,11 +257,14 @@ def start_rule_catalog_sync_scheduler(
             time.sleep(initial_delay)
         while True:
             try:
+                current_proxy = (
+                    proxy_resolver() if proxy_resolver is not None else proxy_url
+                )
                 result = sync_rule_catalog_if_due(
                     db_path,
                     interval_seconds,
                     timeout=timeout,
-                    proxy_url=proxy_url,
+                    proxy_url=current_proxy,
                 )
                 if result.get("ok") and not result.get("skipped"):
                     print(

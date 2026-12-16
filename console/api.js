@@ -48,7 +48,14 @@ export const api = {
       body: { username, password },
     }),
   logout: () => request("/api/auth/logout", { method: "POST" }),
+  updateAccount: (payload) =>
+    request("/api/auth/account", { method: "PUT", body: payload }),
   meta: () => request("/api/meta"),
+  getSettings: () => request("/api/settings"),
+  updateProxy: (payload) =>
+    request("/api/settings/proxy", { method: "PUT", body: payload }),
+  updateSubscriptionSync: (payload) =>
+    request("/api/settings/subscription-sync", { method: "PUT", body: payload }),
   listSubscriptions: () => request("/api/subscriptions"),
   createSubscription: (payload) =>
     request("/api/subscriptions", { method: "POST", body: payload }),
@@ -77,6 +84,7 @@ export const api = {
   deleteRuleSet: (id) =>
     request(`/api/rule-sets/${id}`, { method: "DELETE" }),
   listBaseConfigs: () => request("/api/base-configs"),
+  getDefaultBaseConfig: () => request("/api/base-configs/default"),
   getBaseConfig: (id) => request(`/api/base-configs/${id}`),
   createBaseConfig: (payload) =>
     request("/api/base-configs", { method: "POST", body: payload }),

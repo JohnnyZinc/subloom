@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 
-DEFAULT_RENAME_TEMPLATE = "{airport} · {name}"
+DEFAULT_RENAME_TEMPLATE = "{airport} · {flag}{region}"
 ALLOWED_PLACEHOLDERS = {
     "airport",
     "name",

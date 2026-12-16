@@ -183,6 +183,16 @@
             <span>生成订阅</span>
           </a>
         </nav>
+        <p class="nav-label nav-label-spaced">系统</p>
+        <nav class="nav-group" aria-label="系统">
+          <a class="nav-item" href="#/settings" data-route="/settings">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="12" r="3.1" stroke="currentColor" stroke-width="1.7"/>
+              <path d="M19.2 13.2a7.8 7.8 0 0 0 0-2.4l2-1.5-2-3.4-2.3.9a7.6 7.6 0 0 0-2-1.2L14.5 3h-4l-.4 2.6a7.6 7.6 0 0 0-2 1.2l-2.3-.9-2 3.4 2 1.5a7.8 7.8 0 0 0 0 2.4l-2 1.5 2 3.4 2.3-.9a7.6 7.6 0 0 0 2 1.2l.4 2.6h4l.4-2.6a7.6 7.6 0 0 0 2-1.2l2.3.9 2-3.4-2-1.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            </svg>
+            <span>设置</span>
+          </a>
+        </nav>
       </div>
 
       <div class="sidebar-foot">
@@ -260,8 +270,18 @@
             </div>
             <div class="form-field">
               <label class="field-label" for="subUa">下载 User-Agent</label>
-              <input class="text-input mono-input" id="subUa" name="user_agent" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="clash.meta/1.19.35">
-              <p class="field-help">由服务端在抓取订阅时发送。机场通常根据 UA 返回 Clash/Mihomo YAML。</p>
+              <input class="text-input mono-input" id="subUa" name="user_agent" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="留空则使用默认 clash.meta">
+              <div class="ua-preset-field">
+                <label class="field-label" for="subUaPreset">常用 UA 预设</label>
+                <select class="filter-control" id="subUaPreset">
+                  <option value="">自定义 / 留空使用默认</option>
+                  <option value="clash.meta">clash.meta（默认）</option>
+                  <option value="clash">clash</option>
+                  <option value="v2ray">v2ray</option>
+                  <option value="clash-verge/v1.5.1">clash-verge/v1.5.1</option>
+                </select>
+              </div>
+              <p class="field-help">每个订阅每次拉取发送这一条 UA；可选择常用预设，也可在上方直接输入自定义值。留空时服务端按 <code>clash.meta</code> 发送。预设与 SublinkPro 一致。</p>
             </div>
           </section>
 
@@ -297,7 +317,7 @@
                 <small>按完整连接参数比对重复项：移除复制自真实节点的推广条目，只保留真实节点。开启后会随每次同步自动执行；也可以添加后点击订阅列表里的“节点去重”按钮立即清理。</small>
               </span>
               <span class="toggle">
-                <input id="subDedupeEnabled" name="dedupe_enabled" type="checkbox">
+                <input id="subDedupeEnabled" name="dedupe_enabled" type="checkbox" checked>
                 <span class="toggle-track" aria-hidden="true"></span>
               </span>
             </label>
@@ -313,7 +333,7 @@
             </label>
             <div class="rename-settings" id="renameSettings">
               <label class="field-label" for="subRenameTemplate">重命名模板</label>
-              <input class="text-input mono-input" id="subRenameTemplate" name="rename_template" type="text" maxlength="120" autocomplete="off" spellcheck="false" value="{airport} · {name}">
+              <input class="text-input mono-input" id="subRenameTemplate" name="rename_template" type="text" maxlength="120" autocomplete="off" spellcheck="false" value="{airport} · {flag}{region}">
               <div class="token-palette" id="renameTokenPalette" role="group" aria-label="点击插入占位符">
                 <button class="token-chip" type="button" data-token="{airport}">机场名 <code>{airport}</code></button>
                 <button class="token-chip" type="button" data-token="{name}">原节点名 <code>{name}</code></button>
@@ -326,7 +346,7 @@
               <p class="field-help">点击占位符可插入到光标位置；地区信息按原节点名识别，例如香港对应 <code>🇭🇰</code>、<code>香港</code>、<code>Hongkong</code>、<code>HK</code>。生成的节点名重复时会自动追加 <code>01</code>、<code>02</code>… 序号。</p>
               <div class="rename-preview">
                 <span>预览</span>
-                <code id="renamePreview">测试机场 · 香港 01</code>
+                <code id="renamePreview">测试机场 · 🇭🇰香港</code>
               </div>
             </div>
           </section>

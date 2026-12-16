@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 
-DEFAULT_USER_AGENT = "clash.meta/1.19.35"
+DEFAULT_USER_AGENT = "clash.meta"
 DEFAULT_TIMEOUT = 30.0
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
@@ -178,11 +178,11 @@ def fetch_subscription(
 def validate_proxy_url(proxy_url: str) -> str:
     parts = urllib.parse.urlsplit(proxy_url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise ValueError("--fetch-proxy 必须是 http:// 或 https:// 代理地址")
+        raise ValueError("代理地址必须是 http:// 或 https:// 的 URL")
     try:
         parts.port
     except ValueError as exc:
-        raise ValueError("--fetch-proxy 端口无效") from exc
+        raise ValueError("代理端口无效") from exc
     return proxy_url
 
 

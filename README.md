@@ -4,22 +4,23 @@
 
 ## 当前已实现
 
-- **账号登录**：用户名/密码登录，PBKDF2 哈希存储密码，HttpOnly + SameSite=Strict 会话 Cookie，支持退出登录。
-- **订阅管理**：新增、编辑、删除、单个刷新、全部刷新。
-  - 机场名、订阅链接、下载用 User-Agent
+- **账号登录**：用户名/密码登录，PBKDF2 哈希存储密码，HttpOnly + SameSite=Strict 会话 Cookie，支持退出登录。登录后可在“设置”页面输入当前密码，修改管理员用户名或密码；保存会注销其他登录会话并轮换当前会话。
+- **订阅管理**：新增、编辑、删除、单个刷新、全部刷新；页面内可设置后台“订阅定时更新”的频率。
+  - 机场名、订阅链接、下载用 User-Agent：UA 预设与 SublinkPro 一致（`clash.meta`、`clash`、`v2ray`、`clash-verge/v1.5.1`），也支持直接输入自定义值；每个订阅每次拉取只发送一个 UA，留空时按 `clash.meta` 发送
   - 是否经代理获取订阅
   - 是否过滤非法/假节点
-  - 是否启用节点去重，并提供行内“节点去重”按钮
-  - 是否重命名节点，以及重命名模板
+  - 节点去重默认开启；每个订阅仍可单独关闭，并提供行内“节点去重”按钮
+  - 是否重命名节点，以及重命名模板（新默认模板为 `{airport} · {flag}{region}`）
   - 显示同步状态、节点数量、过滤非法/去重数量、真实重复提示、DNS 例外数量、最近同步时间和错误原因
   - 显示 `Subscription-Userinfo` 响应头中的已用流量、总量、到期时间和剩余天数（若机场提供）
+  - “订阅定时更新”可设置关闭或 1、3、6、12、24、48、72 小时、7 天的间隔；设置保存到数据库，到期后后台同步全部订阅，并显示下次运行、最近运行与最近错误
 - **节点管理**：展示整合后的节点名称、原名、协议、地区、来源机场、服务器、UDP 支持；支持关键词搜索、机场/协议/地区筛选、分页。
-- **策略与分流**：策略方案 CRUD，原生 Mihomo 策略组（select / url-test / fallback / load-balance），节点自动筛选、嵌套策略组、内置规则集目录、自定义规则类型、RULE-SET 分流规则与校验。
-  - 提供精简版 / 标准版 / 完整版三套模板；标准版与完整版按当前节点库生成地区组，节点库存在六个常用地区之外的节点时，再额外生成一个排除六个常用地区的“其他地区节点”汇总组。
+- **策略与分流**：策略方案以条目列表管理，点击条目进入编辑，保存后回到列表；新建方案保存后也会成为列表条目。支持原生 Mihomo 策略组（select / url-test / fallback / load-balance），节点自动筛选、嵌套策略组、内置规则集目录、自定义规则类型、RULE-SET 分流规则与校验。
+  - 提供精简版 / 标准版 / 完整版三套模板；标准版与完整版都只为当前节点库中出现的香港、台湾、日本、韩国、新加坡、美国六个地区生成独立地区组，其余地区统一放入排除六个常用地区的“其他地区节点”汇总组。完整版与标准版的差异仅在服务分流的数量和详细程度（例如欧美流媒体、亚洲流媒体、Netflix、Disney+、社交、游戏、云服务、支付等更多策略组与规则）。
   - 策略组每行一个，支持拖拽调整顺序；点击“编辑”在同一个弹窗里管理成员以及这个组的规则集。
   - 内置 2300 个 MetaCubeX meta-rules-dat MRS 规则集目录，编辑策略组时可以直接搜索并添加；不再单独展示“规则集库”页面或“生成片段预览”。
 - **概览**：首页汇总已添加的机场总数、节点总数、地区分布、协议分类及生成的订阅链接条目；支持刷新概览、复制链接、下载/打开 YAML。
-- **基础配置**：可按模块折叠的完整 Mihomo 顶层基础字段，覆盖常规运行、认证与局域网控制、DNS、Tun、Sniffer、GEO 下载、外部控制器、Hosts、NTP、Experimental、TLS、IPtables 以及高级入站/隧道；支持新建、编辑、保存与删除。
+- **基础配置**：以条目列表管理；点击条目进入编辑，保存后回到列表。新建时先打开带默认值的草稿，点击“创建并保存”后才生成条目。可按模块折叠的完整 Mihomo 顶层基础字段，覆盖常规运行、认证与局域网控制、DNS、Tun、Sniffer、GEO 下载、外部控制器、Hosts、NTP、Experimental、TLS、IPtables 以及高级入站/隧道；支持新建、编辑、保存与删除。
 - **生成订阅**：按条目列表管理生成订阅；新建或点击条目在抽屉表单中编辑，保存后关闭表单并回到列表。支持复制公开订阅链接、下载/打开 YAML、删除条目；自动合并订阅提取的 DNS 例外。
 - **Docker 部署**：提供多架构（amd64 / arm64）Dockerfile、Compose 与 GitHub Actions；推送到 GitHub 后自动测试并构建镜像发布到 GHCR，NAS 可直接拉取运行，无需本地构建。
 - **局域网访问**：`serve.py` 默认监听 `0.0.0.0`，启动时会打印本机和局域网访问地址。
@@ -56,7 +57,7 @@ python3 -m venv .venv
 SUBLOOM_ADMIN_USER=admin SUBLOOM_ADMIN_PASSWORD='替换成你的密码' .venv/bin/python serve.py
 ```
 
-之后数据库只保存密码的 PBKDF2 哈希。重置密码并注销该账号已有会话：
+之后数据库只保存密码的 PBKDF2 哈希。也可以登录后在“设置”页面内修改用户名或密码（需要输入当前密码）。如果忘记密码，可用命令行重置并注销该账号已有会话：
 
 ```bash
 .venv/bin/python serve.py --reset-admin-password '新密码至少8位'
@@ -65,19 +66,20 @@ SUBLOOM_ADMIN_USER=admin SUBLOOM_ADMIN_PASSWORD='替换成你的密码' .venv/bi
 
 ### 经代理获取订阅
 
-订阅表单中的“经代理获取订阅”勾选后，抓取会优先使用：
+订阅表单中的“经代理获取订阅”勾选后，抓取会使用管理员在页面“设置 → 网络代理”保存的 HTTP(S) 出站代理。有效代理按以下顺序读取：
 
-1. 启动参数 `--fetch-proxy http://host:port` 或环境变量 `SUBLOOM_FETCH_PROXY`；
-2. 否则使用当前系统的 HTTP/HTTPS 代理设置（例如系统代理指向本机 Clash 的混合端口）。
+1. 设置页面保存的代理（保存后无需重启，下一次同步立即生效）；
+2. 未保存页面代理时，回退到启动参数 `--fetch-proxy http://host:port` / 环境变量 `SUBLOOM_FETCH_PROXY`；
+3. 仍未配置时，回退到当前系统的 HTTP/HTTPS 代理设置（例如系统代理指向本机 Clash 的混合端口）。
 
-都不可用时，该订阅会标记为同步失败并显示原因。
+支持 `http://` 或 `https://` 地址，例如 `http://192.168.1.2:7890`。设置页面可以清空已保存地址以恢复回退行为；规则集目录自动更新也会使用同一个有效代理。都不可用时，勾选了代理的订阅会标记为同步失败并显示原因。
 
 ### 规则集目录自动更新
 
 服务启动后会在后台启动规则集目录同步线程（启动约 2 秒后尝试一次）：只通过 GitHub API 读取 `MetaCubeX/meta-rules-dat` 的 `meta` 分支下 `geo/geosite` 与 `geo/geoip` 的 `.mrs` 文件目录，将新增条目写入 SQLite、更新已有条目；不会删除旧规则集，也不会断开已有策略规则通过 `rule_set_id` 建立的引用。同步失败只记录错误，不会清空现有本地索引；下次到期会重试。
 
 - 默认每 `86400` 秒（24 小时）检查一次；可用环境变量 `SUBLOOM_RULE_CATALOG_INTERVAL` 修改秒数，设为 `0` 关闭自动更新。
-- 优先使用 `--fetch-proxy` / `SUBLOOM_FETCH_PROXY`，否则使用系统代理；都可直接访问 GitHub API。
+- 优先使用设置页面保存的网络代理，未保存时回退到 `--fetch-proxy` / `SUBLOOM_FETCH_PROXY`，再回退到系统代理；必须能访问 GitHub API。
 - 如遇到未认证 GitHub API 限流，可设置 `SUBLOOM_GITHUB_TOKEN`（或 `GITHUB_TOKEN`）。
 - 同步状态保存在 SQLite 的 `rule_catalog_sync` 表（最后尝试/成功时间、树 SHA、文件数、最近错误）；启动后的首次同步会打印“规则集目录已更新：…”或失败原因。
 
@@ -179,6 +181,8 @@ docker compose up -d
 
 入口脚本会在未指定 `--data-dir` 时自动为一次性命令补上容器数据目录 `/data`，因此该命令操作的是已持久化的数据库。
 
+如果在页面里改过管理员用户名，重置时请把用户名传给命令，例如在命令前加 `SUBLOOM_ADMIN_USER=新用户名`（或同步修改 `.env` 中的同名变量）。
+
 ### 本地构建（开发用）
 
 没有等待 GitHub Actions 时也可以在本地构建调试：
@@ -247,8 +251,10 @@ upload=...; download=...; total=...; expire=...
 默认模板：
 
 ```text
-{airport} · {name}
+{airport} · {flag}{region}
 ```
+
+升级时，原先保存为旧默认值 `{airport} · {name}` 或 `{airport} · {region}` 的订阅会自动迁移到新默认模板；其它自定义模板保持不变。
 
 可用占位符：
 
@@ -300,7 +306,7 @@ upload=...; download=...; total=...; expire=...
   - 进程与系统：`PROCESS-NAME`、`PROCESS-NAME-WILDCARD`、`PROCESS-NAME-REGEX`、`PROCESS-PATH`、`PROCESS-PATH-WILDCARD`、`PROCESS-PATH-REGEX`、`UID`、`NETWORK`、`DSCP`；
   - 外部规则集：类型选择 `RULE-SET`，填写 key、规则文件 URL、`behavior`（domain / ipcidr / classical）、`format`（mrs / yaml / text）和更新间隔；系统会先创建自定义规则集，再把引用的 `RULE-SET` 规则加入当前方案。可用来引用其他仓库的规则文件。
   - 后端会校验域名、IP 网段、端口范围、正则等格式；`GEOIP` / `GEOSITE` 需要 Mihomo 具备对应的 GeoIP / GeoSite 数据。`AND` / `OR` / `NOT`、`SUB-RULE` 等逻辑组合规则暂不在表单中支持。
-- **默认模板**：精简版、标准版、完整版。精简版不含地区组；标准版生成香港、台湾、日本、韩国、新加坡、美国等当前出现地区组。当节点库存在这六个地区之外的节点时，标准版和完整版都会在可用地区组之后再追加 `🏳️ 其他地区节点` 汇总组；完整版也包含全部内置服务组。该组使用 `include-all: true`，`filter` 留空，用 Mihomo 的 `exclude-filter`（内部字段 `exclude_filter`）排除上述六个地区的名称/旗帜/独立代码，剩余节点自然被纳入。所有地区组排在策略组列表末尾。新方案只生成当前节点库实际出现的地区组。模板创建后即为普通可编辑方案，与模板定义脱离。
+- **默认模板**：精简版、标准版、完整版。精简版不含地区组；标准版和完整版都只为当前节点库中实际出现的香港、台湾、日本、韩国、新加坡、美国六个常用地区生成独立地区组。当节点库存在这六个地区之外的节点时，标准版和完整版都会再追加一个 `🏳️ 其他地区节点` 汇总组，不会为英国、德国、法国等再单独建地区组。该组使用 `include-all: true`，`filter` 留空，用 Mihomo 的 `exclude-filter`（内部字段 `exclude_filter`）排除上述六个地区的名称/旗帜/独立代码，剩余节点自然被纳入。所有地区组排在策略组列表末尾。两个版本的区别在于服务分流：完整版额外提供 Gemini、社交、欧美/亚洲流媒体细分、Netflix、Disney+、游戏、云服务、支付、教育等更多策略组及对应规则。升级时已有的完整版方案也会自动移除六个常用地区之外的独立地区组；如某条自定义规则曾指向被移除的地区组，会改投“其他地区节点”。模板创建后即为普通可编辑方案，与模板定义脱离。
 - **全量规则集索引**：从 MetaCubeX `meta-rules-dat` 的 `meta` 分支生成并内置了全量 MRS 规则集索引，共 2300 个：`geo/geosite` 下 2039 个域名规则集（`behavior: domain`）和 `geo/geoip` 下 261 个 IP 规则集（`behavior: ipcidr`），包括 `sky`、`dell`、`deepseek` 等不常见条目。索引静态保存在本地并写入 SQLite；生成配置时 `rule-providers` 仍指向 MetaCubeX 的 MRS URL，而不是在控制台保存规则文件内容。ASN 表和 geo-lite 子集未纳入这份规则集选择器。
 - **key 与文件名**：不再维护人工 provider 别名，内置规则集的 `key` 直接取仓库内相对路径（去掉 `geo/` 和 `.mrs`），例如 `geosite/deepseek`、`geosite/google-gemini`、`geoip/google`。`geosite` 和 `geoip` 中存在 13 个同名 stem（如 google、telegram、netflix、private），因此需要带目录；这样也比裸文件名更明确。`name` 与 `key` 相同，不再另设显示名，分类字段也不再在界面显示。
 - **behavior 与 format**：`behavior` 是 Mihomo 对规则集内容的解释方式：`domain` 匹配域名、`ipcidr` 匹配 IP 段、`classical` 匹配经典规则文本；`format` 是文件存储/编码格式：`mrs` 为编译后的紧凑二进制，`yaml` 或 `text` 为文本格式（MetaCubeX 仓库的 `.list` 就是纯文本列表，对应 Mihomo 的 `text`）。全量内置目录统一选用 `mrs`；界面中只以“域名规则 / IP 规则”等中文标签提示，不再展示分类（category）字段。

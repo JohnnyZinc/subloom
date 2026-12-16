@@ -217,3 +217,77 @@ def set_password(db_path: Path, username: str, new_password: str) -> bool:
         return True
     finally:
         connection.close()
+
+
+def update_account(
+    db_path: Path,
+    user_id: int,
+    *,
+    username: str,
+    new_password: Optional[str] = None,
+) -> Dict[str, Any]:
+    """页面内更新用户名和/或密码，并注销该账号的所有旧会话。"""
+
+    if not isinstance(username, str):
+        raise ValueError("用户名必须是字符串")
+    username = username.strip()
+    if not username:
+        raise ValueError("用户名不能为空")
+    if len(username) > 64:
+        raise ValueError("用户名不能超过 64 个字符")
+    if any(ord(character) < 32 for character in username):
+        raise ValueError("用户名不能包含控制字符或换行")
+    if new_password is not None and not isinstance(new_password, str):
+        raise ValueError("新密码必须是字符串")
+    if isinstance(new_password, str) and new_password == "":
+        new_password = None
+    if new_password is not None:
+        error = validate_password_strength(new_password)
+        if error:
+            raise ValueError(error)
+
+    connection = db.connect(db_path)
+    try:
+        row = connection.execute(
+            "SELECT id, username, password_hash, salt, iterations FROM users WHERE id = ?",
+            (int(user_id),),
+        ).fetchone()
+        if row is None:
+            raise ValueError("账号不存在")
+        if row["username"] == username and new_password is None:
+            raise ValueError("没有需要保存的账号更改")
+        duplicate = connection.execute(
+            "SELECT id FROM users WHERE username = ? AND id != ?",
+            (username, int(user_id)),
+        ).fetchone()
+        if duplicate is not None:
+            raise ValueError("用户名已被使用")
+        if new_password is not None:
+            salt = secrets.token_bytes(16)
+            digest = _hash_password(new_password, salt, PBKDF2_ITERATIONS)
+            connection.execute(
+                """
+                UPDATE users
+                SET username = ?, password_hash = ?, salt = ?, iterations = ?
+                WHERE id = ?
+                """,
+                (
+                    username,
+                    digest,
+                    salt.hex(),
+                    PBKDF2_ITERATIONS,
+                    int(user_id),
+                ),
+            )
+        else:
+            connection.execute(
+                "UPDATE users SET username = ? WHERE id = ?",
+                (username, int(user_id)),
+            )
+        connection.execute(
+            "DELETE FROM sessions WHERE user_id = ?", (int(user_id),)
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    return {"id": int(user_id), "username": username}

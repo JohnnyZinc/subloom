@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 7
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -34,9 +34,9 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     user_agent TEXT NOT NULL,
     use_proxy INTEGER NOT NULL DEFAULT 0,
     filter_invalid INTEGER NOT NULL DEFAULT 1,
-    dedupe_enabled INTEGER NOT NULL DEFAULT 0,
+    dedupe_enabled INTEGER NOT NULL DEFAULT 1,
     rename_enabled INTEGER NOT NULL DEFAULT 1,
-    rename_template TEXT NOT NULL DEFAULT '{airport} · {name}',
+    rename_template TEXT NOT NULL DEFAULT '{airport} · {flag}{region}',
     status TEXT NOT NULL DEFAULT 'pending',
     last_error TEXT,
     last_synced_at TEXT,
@@ -130,6 +130,12 @@ CREATE TABLE IF NOT EXISTS delivery_profiles (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -159,6 +165,8 @@ def initialize(db_path: Path) -> None:
         connection.executescript(SCHEMA)
         _migrate_subscriptions(connection, previous_version)
         _migrate_nodes(connection, previous_version)
+        _migrate_policy_region_groups(connection, previous_version)
+        _migrate_rename_templates(connection, previous_version)
         _seed_rule_sets(connection)
         _seed_base_configs(connection, previous_version)
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -178,7 +186,7 @@ def _migrate_subscriptions(
     }
     additions = {
         "filter_invalid": "INTEGER NOT NULL DEFAULT 1",
-        "dedupe_enabled": "INTEGER NOT NULL DEFAULT 0",
+        "dedupe_enabled": "INTEGER NOT NULL DEFAULT 1",
         "removed_invalid_count": "INTEGER NOT NULL DEFAULT 0",
         "removed_duplicate_count": "INTEGER NOT NULL DEFAULT 0",
         "real_duplicate_group_count": "INTEGER NOT NULL DEFAULT 0",
@@ -198,7 +206,6 @@ def _migrate_subscriptions(
             """
             UPDATE subscriptions
             SET filter_invalid = CASE WHEN remove_promo = 0 THEN 0 ELSE 1 END,
-                dedupe_enabled = 0,
                 removed_duplicate_count = removed_promo_count
             """
         )
@@ -248,6 +255,117 @@ def _seed_rule_sets(connection: sqlite3.Connection) -> None:
     from .policy_catalog import RULE_SET_LIBRARY
 
     sync_builtin_rule_sets(connection, RULE_SET_LIBRARY)
+
+
+def _migrate_rename_templates(
+    connection: sqlite3.Connection, previous_version: int
+) -> None:
+    """v7：沿用旧默认模板的订阅改用带旗帜的新默认模板。"""
+
+    if previous_version >= 7:
+        return
+    legacy = {"{airport} · {name}", "{airport} · {region}"}
+    rows = connection.execute(
+        "SELECT id, rename_template FROM subscriptions"
+    ).fetchall()
+    for row in rows:
+        if str(row["rename_template"]).strip() in legacy:
+            connection.execute(
+                "UPDATE subscriptions SET rename_template = ? WHERE id = ?",
+                ("{airport} · {flag}{region}", row["id"]),
+            )
+
+
+def _migrate_policy_region_groups(
+    connection: sqlite3.Connection, previous_version: int
+) -> None:
+    """v6：完整版模板不再为六个常用地区之外单独建策略组。
+
+    只整理已有完整版方案中的地区组引用，保留其它自定义组和规则。
+    被移除地区组的规则出口改投「其他地区节点」，避免留下悬空引用。
+    """
+
+    if previous_version >= 6:
+        return
+    from .policy_catalog import (
+        REGION_GROUP_FEATURED,
+        REGION_OTHER_GROUP_KEY,
+        TEMPLATE_INFO_BY_KEY,
+        region_group_key,
+    )
+
+    old_full_description = (
+        "标准版 + 全部常用服务组（Gemini、社交、流媒体、游戏、云服务、支付等），"
+        "并按当前节点库生成全部地区组和其他地区汇总组。"
+    )
+    new_full_description = TEMPLATE_INFO_BY_KEY["full"]["description"]
+    allowed = {region_group_key(region) for region in REGION_GROUP_FEATURED}
+    allowed.add(REGION_OTHER_GROUP_KEY)
+    rows = connection.execute(
+        "SELECT id, description, config_json FROM policy_profiles WHERE template = 'full'"
+    ).fetchall()
+    for row in rows:
+        try:
+            config = json.loads(row["config_json"])
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(config, dict) or not isinstance(config.get("groups"), list):
+            continue
+        all_groups = [group for group in config["groups"] if isinstance(group, dict)]
+        removed = {
+            group.get("key")
+            for group in all_groups
+            if isinstance(group.get("key"), str)
+            and group["key"].startswith("region_")
+            and group["key"] not in allowed
+        }
+        description = row["description"]
+        description_is_old_default = description == old_full_description
+        if not removed and not description_is_old_default:
+            continue
+        fallback = REGION_OTHER_GROUP_KEY if any(
+            group.get("key") == REGION_OTHER_GROUP_KEY for group in all_groups
+        ) else "select"
+        kept_groups = [group for group in all_groups if group.get("key") not in removed]
+        for group in kept_groups:
+            members = group.get("members")
+            if isinstance(members, list):
+                group["members"] = [
+                    member
+                    for member in members
+                    if not (
+                        isinstance(member, dict)
+                        and member.get("kind") == "group"
+                        and member.get("key") in removed
+                    )
+                ]
+        for rule in config.get("rules", []):
+            target = rule.get("target") if isinstance(rule, dict) else None
+            if (
+                isinstance(target, dict)
+                and target.get("kind") == "group"
+                and target.get("key") in removed
+            ):
+                target["key"] = fallback
+        match_target = config.get("match_target")
+        if (
+            isinstance(match_target, dict)
+            and match_target.get("kind") == "group"
+            and match_target.get("key") in removed
+        ):
+            match_target["key"] = fallback
+        config["groups"] = kept_groups
+        if description_is_old_default:
+            description = new_full_description
+        connection.execute(
+            "UPDATE policy_profiles SET description = ?, config_json = ?, updated_at = ? WHERE id = ?",
+            (
+                description,
+                json.dumps(config, ensure_ascii=False, separators=(",", ":")),
+                utc_now(),
+                row["id"],
+            ),
+        )
 
 
 def _seed_base_configs(

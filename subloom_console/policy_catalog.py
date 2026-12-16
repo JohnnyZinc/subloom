@@ -416,12 +416,12 @@ TEMPLATE_INFO: List[Dict[str, str]] = [
     {
         "key": "standard",
         "name": "标准版",
-        "description": "核心分流 + AI、YouTube、Google、Microsoft、Apple、代码托管、Telegram 服务组，以及按当前节点库生成的常用地区组和其他地区汇总组。",
+        "description": "核心分流 + AI、YouTube、Google、Microsoft、Apple、代码托管、Telegram 服务组，以及按当前节点库生成的六个常用地区组和其他地区汇总组。",
     },
     {
         "key": "full",
         "name": "完整版",
-        "description": "标准版 + 全部常用服务组（Gemini、社交、流媒体、游戏、云服务、支付等），并按当前节点库生成全部地区组和其他地区汇总组。",
+        "description": "与标准版相同的六个常用地区组和其他地区汇总组；区别在于更详细的服务分流，增加 Gemini、社交、欧美/亚洲流媒体细分、游戏、云服务、支付等更多策略组与规则。",
     },
 ]
 TEMPLATE_INFO_BY_KEY = {item["key"]: item for item in TEMPLATE_INFO}
@@ -555,20 +555,17 @@ def build_template_config(
     if template_key == "minimal":
         region_names: List[str] = []
         modules: List[Dict[str, Any]] = []
-    elif template_key == "standard":
+    elif template_key in ("standard", "full"):
         region_names = [
-            region for region in REGION_GROUP_STANDARD if region in present
+            region for region in REGION_GROUP_FEATURED if region in present
         ]
-        modules = [
-            SERVICE_MODULE_BY_KEY[key] for key in STANDARD_SERVICE_KEYS
-        ]
+        modules = (
+            [SERVICE_MODULE_BY_KEY[key] for key in STANDARD_SERVICE_KEYS]
+            if template_key == "standard"
+            else list(SERVICE_MODULES)
+        )
     else:
-        region_names = [
-            region
-            for region in REGION_METADATA
-            if region in present and region != "其他"
-        ]
-        modules = list(SERVICE_MODULES)
+        raise ValueError(f"未知的策略模板：{template_key}")
 
     region_keys = [region_group_key(region) for region in region_names]
     include_other_region = template_key in ("standard", "full") and any(

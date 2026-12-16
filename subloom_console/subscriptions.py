@@ -138,7 +138,7 @@ def _validate_common(payload: Mapping[str, Any], existing: Optional[sqlite3.Row]
     dedupe_enabled = _bool_field(
         payload,
         "dedupe_enabled",
-        bool(existing["dedupe_enabled"]) if existing is not None else False,
+        bool(existing["dedupe_enabled"]) if existing is not None else True,
     )
     rename_enabled = _bool_field(
         payload,
@@ -313,7 +313,7 @@ def sync_subscription(
             proxy_url = detect_system_proxy()
         if row["use_proxy"] and not proxy_url:
             raise SubscriptionFetchError(
-                "已勾选经代理获取订阅，但未发现可用的出站代理；请配置启动参数 --fetch-proxy 或系统代理"
+                "已勾选经代理获取订阅，但未发现可用的出站代理；请先在设置页添加网络代理，或配置启动参数 --fetch-proxy / 系统代理"
             )
         fetched = fetch_subscription(
             row["url"],

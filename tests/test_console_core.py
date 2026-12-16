@@ -419,7 +419,7 @@ class AuthAndDatabaseTests(unittest.TestCase):
         db.initialize(legacy_path)
         migrated = db.connect(legacy_path)
         row = migrated.execute(
-            "SELECT name, filter_invalid, dedupe_enabled, removed_invalid_count, removed_duplicate_count, traffic_total FROM subscriptions"
+            "SELECT name, filter_invalid, dedupe_enabled, rename_template, removed_invalid_count, removed_duplicate_count, traffic_total FROM subscriptions"
         ).fetchone()
         self.assertEqual(
             migrated.execute("PRAGMA user_version").fetchone()[0],
@@ -435,7 +435,8 @@ class AuthAndDatabaseTests(unittest.TestCase):
         migrated.close()
         self.assertEqual(row["name"], "旧订阅")
         self.assertEqual(row["filter_invalid"], 1)
-        self.assertEqual(row["dedupe_enabled"], 0)
+        self.assertEqual(row["dedupe_enabled"], 1)
+        self.assertEqual(row["rename_template"], "{airport} · {flag}{region}")
         self.assertEqual(row["removed_duplicate_count"], 4)
         self.assertEqual(row["removed_invalid_count"], 0)
         self.assertIsNone(row["traffic_total"])
@@ -492,7 +493,7 @@ dns:
         self.assertEqual(subscription["removed_invalid_count"], 1)
         self.assertEqual(subscription["removed_duplicate_count"], 0)
         self.assertEqual(subscription["real_duplicate_group_count"], 0)
-        self.assertFalse(subscription["dedupe_enabled"])
+        self.assertTrue(subscription["dedupe_enabled"])
         self.assertEqual(subscription["dns_policy_count"], 1)
         self.assertNotIn("url", subscription)
         self.assertEqual(subscription["link_host"], "example.com")
@@ -810,14 +811,19 @@ dns: {}
             <= full_keys
         )
         self.assertIn("region_us", standard_keys)
-        # 完整版只应生成实际出现的地区组。
+        # 完整版和标准版一样，只为六个常用地区与“其他地区”生成地区组。
         self.assertNotIn("region_us", full_keys)
+        self.assertNotIn("region_uk", full_keys)
         full_order = [group["key"] for group in full["groups"]]
         full_regions = [key for key in full_order if key.startswith("region_")]
         self.assertEqual(full_order[-len(full_regions) :], full_regions)
         self.assertEqual(
             full_regions,
-            ["region_hk", "region_jp", "region_uk", "region_other"],
+            ["region_hk", "region_jp", "region_other"],
+        )
+        self.assertTrue({"streaming_west", "streaming_asia", "netflix"} <= full_keys)
+        self.assertFalse(
+            {"streaming_west", "streaming_asia", "netflix"} & standard_keys
         )
 
     def test_other_region_exclude_filter_matches_only_featured_regions(self):

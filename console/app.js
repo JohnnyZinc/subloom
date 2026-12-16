@@ -20,8 +20,8 @@ import {
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 
-const DEFAULT_UA = "clash.meta/1.19.35";
-const DEFAULT_TEMPLATE = "{airport} · {name}";
+const DEFAULT_UA = "clash.meta";
+const DEFAULT_TEMPLATE = "{airport} · {flag}{region}";
 const RENAME_TOKENS = [
   "airport",
   "name",
@@ -122,6 +122,7 @@ const ROUTES = {
   "/policies": { crumb: "策略与分流", kind: "policies" },
   "/base-config": { crumb: "基础配置", kind: "base-config" },
   "/deliver": { crumb: "生成订阅", kind: "deliver" },
+  "/settings": { crumb: "设置", kind: "settings" },
 };
 
 const state = {
@@ -150,6 +151,7 @@ const state = {
   baseConfigs: [],
   baseConfigsLoaded: false,
   baseConfigId: null,
+  baseConfigDraft: null,
   baseConfigDirty: false,
   baseConfigSaving: false,
   baseConfigCollapsed: {},
@@ -160,6 +162,10 @@ const state = {
   deliverySaving: false,
   deliveryPreview: null,
   deliveryPreviewLoading: false,
+  settings: null,
+  settingsLoaded: false,
+  settingsSaving: false,
+  subscriptionSyncSaving: false,
   syncingId: null,
   syncingKind: null,
   batchSyncing: false,
@@ -426,6 +432,7 @@ function returnToLogin(message = "") {
   state.baseConfigs = [];
   state.baseConfigsLoaded = false;
   state.baseConfigId = null;
+  state.baseConfigDraft = null;
   state.baseConfigDirty = false;
   state.baseConfigSaving = false;
   state.deliveries = [];
@@ -435,6 +442,10 @@ function returnToLogin(message = "") {
   state.deliverySaving = false;
   state.deliveryPreview = null;
   state.deliveryPreviewLoading = false;
+  state.settings = null;
+  state.settingsLoaded = false;
+  state.settingsSaving = false;
+  state.subscriptionSyncSaving = false;
   state.syncingId = null;
   state.syncingKind = null;
   state.batchSyncing = false;
@@ -616,6 +627,10 @@ async function renderRoute() {
   }
   if (route.kind === "deliver") {
     await loadDeliveriesPage(seq);
+    return;
+  }
+  if (route.kind === "settings") {
+    await loadSettingsPage(seq);
     return;
   }
   renderPlaceholder(path);
@@ -868,9 +883,253 @@ async function loadOverviewPage(seq) {
   }
 }
 
+/* ---------- service settings ---------- */
+
+function applyProxyInfoToMeta(proxy) {
+  if (!proxy) {
+    return;
+  }
+  state.meta = state.meta || {};
+  state.meta.fetch_proxy_configured = proxy.configured;
+  state.meta.fetch_proxy_source = proxy.source;
+}
+
+function settingsProxySourceText(proxy) {
+  if (!proxy?.configured) {
+    return "当前没有可用的订阅抓取代理。保存后立即生效；未配置时勾选“经代理获取订阅”的订阅会同步失败。";
+  }
+  if (proxy.source === "saved") {
+    return "当前生效：页面保存的网络代理。";
+  }
+  if (proxy.source === "explicit") {
+    return "当前生效：启动参数或环境变量提供的代理。在页面保存一个地址会覆盖它；清空页面地址则回退到启动参数/系统代理。";
+  }
+  if (proxy.source === "system") {
+    return "当前生效：系统代理。在页面保存一个地址会覆盖它；清空页面地址则回退到系统代理。";
+  }
+  return "";
+}
+
+function settingsAccountCardHtml() {
+  const username = state.user?.username || "";
+  return `
+    <section class="card settings-card">
+      <div class="settings-card-head">
+        <span class="settings-card-icon" aria-hidden="true">${ICONS.edit}</span>
+        <div>
+          <p class="eyebrow">ACCOUNT SECURITY</p>
+          <h3>管理员账号</h3>
+          <p>在页面内修改登录用户名或密码；保存前需要验证当前密码。保存成功后其他登录会话会被注销。</p>
+        </div>
+        <span class="tag is-on">当前用户 ${esc(username)}</span>
+      </div>
+      <form class="settings-form" id="accountSettingsForm" data-settings-form="account" novalidate>
+        <div class="settings-fields-grid">
+          <div class="form-field">
+            <label class="field-label" for="accountUsername">新用户名</label>
+            <input class="text-input" id="accountUsername" name="username" type="text" required maxlength="64" autocomplete="username" value="${esc(username)}">
+            <p class="field-help">不能为空，最多 64 个字符；用户名不区分大小写，不能与现有账号重复。</p>
+          </div>
+          <div class="form-field">
+            <label class="field-label" for="accountCurrentPassword">当前密码 <em>必填</em></label>
+            <input class="text-input" id="accountCurrentPassword" name="current_password" type="password" required autocomplete="current-password" placeholder="验证当前登录密码">
+            <p class="field-help">为了防止他人借已登录的会话修改账号，修改用户名或密码都需要输入当前密码。</p>
+          </div>
+          <div class="form-field">
+            <label class="field-label" for="accountNewPassword">新密码</label>
+            <input class="text-input" id="accountNewPassword" name="new_password" type="password" minlength="8" maxlength="512" autocomplete="new-password" placeholder="留空则不修改密码">
+            <p class="field-help">至少 8 个字符；留空时只保存用户名更改。</p>
+          </div>
+          <div class="form-field">
+            <label class="field-label" for="accountConfirmPassword">确认新密码</label>
+            <input class="text-input" id="accountConfirmPassword" name="confirm_password" type="password" autocomplete="new-password" placeholder="再次输入新密码">
+            <p class="field-help">两次输入必须一致。</p>
+          </div>
+        </div>
+        <div class="form-error" id="accountSettingsError" role="alert" hidden></div>
+        <div class="settings-form-foot">
+          <p class="field-help">密码只以 PBKDF2 哈希保存在本机数据库中，不会写入浏览器日志或订阅配置。</p>
+          <button class="btn btn-primary" type="submit">保存账号更改</button>
+        </div>
+      </form>
+    </section>
+  `;
+}
+
+function settingsProxyCardHtml() {
+  const proxy = state.settings?.proxy || { configured: false, source: null, saved_url: "" };
+  return `
+    <section class="card settings-card">
+      <div class="settings-card-head">
+        <span class="settings-card-icon" aria-hidden="true">${ICONS.route}</span>
+        <div>
+          <p class="eyebrow">OUTBOUND PROXY</p>
+          <h3>网络代理</h3>
+          <p>给“经代理获取订阅”的订阅添加一个 HTTP(S) 出站代理，也会用于规则集目录自动更新。保存后无需重启服务，下一次同步立即生效。</p>
+        </div>
+        <span class="tag ${proxy.configured ? "is-on" : "is-off"}">${proxy.configured ? "已配置" : "未配置"}</span>
+      </div>
+      <form class="settings-form" id="proxySettingsForm" data-settings-form="proxy" novalidate>
+        <div class="form-field">
+          <label class="field-label" for="settingsProxyUrl">HTTP(S) 代理地址</label>
+          <input class="text-input mono-input" id="settingsProxyUrl" name="fetch_proxy_url" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(proxy.saved_url || "")}" placeholder="http://192.168.31.40:7890">
+          <p class="field-help">例如 Clash/Mihomo 的混合端口 <code>http://192.168.31.40:7890</code>。只支持 <code>http://</code> 或 <code>https://</code> 地址；保存空值会清除页面代理，并回退到启动参数或系统代理。地址必须从服务所在网络可达，容器部署时不要填写容器内部的 127.0.0.1。</p>
+          <p class="field-help settings-proxy-current">${esc(settingsProxySourceText(proxy))}</p>
+        </div>
+        <div class="form-error" id="proxySettingsError" role="alert" hidden></div>
+        <div class="settings-form-foot">
+          <p class="field-help">保存后可回到订阅管理，勾选对应订阅的“经代理获取订阅”并同步验证。</p>
+          <button class="btn btn-primary" type="submit">保存代理设置</button>
+        </div>
+      </form>
+    </section>
+  `;
+}
+
+function renderSettingsPage(animate = true) {
+  const head = pageHeaderHtml({
+    eyebrow: "SERVICE SETTINGS",
+    title: "设置",
+    description: "管理管理员账号和订阅抓取使用的网络代理。添加订阅时默认开启节点去重；订阅的自动更新频率在“订阅管理”页面设置。",
+    actions: `<a class="btn btn-secondary" href="#/subscriptions"><span class="btn-icon">${ICONS.refresh}</span><span>订阅与定时更新</span></a>`,
+  });
+  if (!state.settings) {
+    renderInto(`${head}<section class="card"><div class="loading-block"><span class="load-spinner" aria-hidden="true"></span><span>正在读取设置…</span></div></section>`, animate);
+    return;
+  }
+  renderInto(`${head}<div class="settings-grid">${settingsAccountCardHtml()}${settingsProxyCardHtml()}</div>`, animate);
+}
+
+async function loadSettingsPage(seq) {
+  renderInto(
+    loadingHtml(
+      "设置",
+      "SERVICE SETTINGS",
+      "管理管理员账号和订阅抓取使用的网络代理。",
+      "正在读取设置…",
+    ),
+    false,
+  );
+  try {
+    const data = await api.getSettings();
+    if (seq !== state.routeSeq) {
+      return;
+    }
+    state.settings = data.settings;
+    state.settingsLoaded = true;
+    applyProxyInfoToMeta(data.settings?.proxy);
+    renderSettingsPage(true);
+  } catch (error) {
+    if (accountHandler(error) || seq !== state.routeSeq) {
+      return;
+    }
+    renderInto(loadErrorHtml("设置", error.message || "读取设置失败", "retry-settings"), false);
+  }
+}
+
+function showSettingsFormError(id, message) {
+  const box = document.getElementById(id);
+  if (!box) {
+    return;
+  }
+  box.textContent = message;
+  box.hidden = !message;
+}
+
+function setSettingsFormBusy(form, busy) {
+  const button = form?.querySelector('button[type="submit"]');
+  if (!button) {
+    return;
+  }
+  if (!button.dataset.idleLabel) {
+    button.dataset.idleLabel = button.textContent.trim();
+  }
+  button.disabled = busy;
+  button.textContent = busy ? "保存中…" : button.dataset.idleLabel;
+}
+
+async function handleSettingsSubmit(event) {
+  const form = event.target.closest?.("[data-settings-form]");
+  if (!form) {
+    return;
+  }
+  event.preventDefault();
+  const type = form.dataset.settingsForm;
+  if (type === "account") {
+    const username = form.querySelector("#accountUsername")?.value.trim() || "";
+    const currentPassword = form.querySelector("#accountCurrentPassword")?.value || "";
+    const newPassword = form.querySelector("#accountNewPassword")?.value || "";
+    const confirmPassword = form.querySelector("#accountConfirmPassword")?.value || "";
+    const errorId = "accountSettingsError";
+    if (!username) {
+      showSettingsFormError(errorId, "请输入用户名");
+      return;
+    }
+    if (!currentPassword) {
+      showSettingsFormError(errorId, "请输入当前密码");
+      return;
+    }
+    if (newPassword && newPassword !== confirmPassword) {
+      showSettingsFormError(errorId, "两次输入的新密码不一致");
+      return;
+    }
+    if (username === (state.user?.username || "") && !newPassword) {
+      showSettingsFormError(errorId, "请修改用户名或输入新密码");
+      return;
+    }
+    showSettingsFormError(errorId, "");
+    setSettingsFormBusy(form, true);
+    try {
+      const data = await api.updateAccount({
+        username,
+        current_password: currentPassword,
+        new_password: newPassword,
+      });
+      state.user = data.user;
+      setUserChrome(data.user);
+      form.querySelector("#accountUsername").value = data.user.username;
+      form.querySelector("#accountCurrentPassword").value = "";
+      form.querySelector("#accountNewPassword").value = "";
+      form.querySelector("#accountConfirmPassword").value = "";
+      toast("账号信息已更新，其他登录会话已失效");
+      renderSettingsPage(false);
+    } catch (error) {
+      if (!accountHandler(error)) {
+        showSettingsFormError(errorId, error.message || "保存账号更改失败");
+      }
+    } finally {
+      setSettingsFormBusy(form, false);
+    }
+    return;
+  }
+  if (type === "proxy") {
+    const input = form.querySelector("#settingsProxyUrl");
+    const value = String(input?.value || "").trim();
+    const errorId = "proxySettingsError";
+    showSettingsFormError(errorId, "");
+    setSettingsFormBusy(form, true);
+    try {
+      const data = await api.updateProxy({ fetch_proxy_url: value });
+      state.settings = { ...(state.settings || {}), proxy: data.proxy };
+      applyProxyInfoToMeta(data.proxy);
+      toast(value ? "网络代理已保存，下一次同步立即生效" : "已清除页面保存的网络代理");
+      renderSettingsPage(false);
+    } catch (error) {
+      if (!accountHandler(error)) {
+        showSettingsFormError(errorId, error.message || "保存网络代理失败");
+      }
+    } finally {
+      setSettingsFormBusy(form, false);
+    }
+  }
+}
+
 /* ---------- base configs ---------- */
 
 function baseConfigCurrent() {
+  if (state.baseConfigDraft) {
+    return state.baseConfigDraft;
+  }
   return state.baseConfigs.find((item) => item.id === state.baseConfigId) || null;
 }
 
@@ -1046,22 +1305,20 @@ function baseConfigPageHtml(config) {
 
 function baseConfigToolbarHtml(config) {
   const dirty = state.baseConfigDirty;
+  const isDraft = Boolean(state.baseConfigDraft);
   return `
     <section class="card policy-toolbar">
       <div class="policy-toolbar-main">
-        <label class="field-label" for="baseConfigSelect">基础配置</label>
         <div class="policy-select-row">
-          <select class="filter-control policy-select" id="baseConfigSelect" ${state.baseConfigSaving ? "disabled" : ""}>
-            ${state.baseConfigs.map((item) => `<option value="${item.id}" ${item.id === config.id ? "selected" : ""}>${esc(item.name)}</option>`).join("")}
-          </select>
+          <button class="btn btn-secondary btn-sm" type="button" data-base-action="back-to-base-configs" ${state.baseConfigSaving ? "disabled" : ""}>← 返回配置列表</button>
           <span class="base-config-save-state policy-save-state ${dirty ? "is-dirty" : ""}">${state.baseConfigSaving ? "正在保存…" : dirty ? "未保存更改" : "已保存"}</span>
         </div>
+        <h3 class="policy-editor-name">${esc(config.name || "新基础配置")}</h3>
         <p class="policy-desc">${esc(config.description || "一个可复用的基础配置条目。")}</p>
       </div>
       <div class="policy-toolbar-actions">
-        <button class="btn btn-secondary btn-sm" type="button" data-base-action="add-base-config" ${state.baseConfigSaving ? "disabled" : ""}><span class="btn-icon">${ICONS.plus}</span><span>新建配置</span></button>
-        <button class="btn btn-secondary btn-sm" type="button" data-base-action="delete-base-config" ${state.baseConfigSaving ? "disabled" : ""}>删除配置</button>
-        <button class="btn btn-primary btn-sm" type="button" data-base-action="save-base-config" ${!dirty || state.baseConfigSaving ? "disabled" : ""}>${state.baseConfigSaving ? "保存中…" : "保存更改"}</button>
+        <button class="btn btn-secondary btn-sm" type="button" data-base-action="delete-base-config" ${state.baseConfigSaving ? "disabled" : ""}>${isDraft ? "放弃新建" : "删除配置"}</button>
+        <button class="btn btn-primary btn-sm" type="button" data-base-action="save-base-config" ${!dirty || state.baseConfigSaving ? "disabled" : ""}>${state.baseConfigSaving ? "保存中…" : isDraft ? "创建并保存" : "保存更改"}</button>
       </div>
     </section>
   `;
@@ -1072,8 +1329,48 @@ function renderBaseConfigsPage(animate = true) {
     eyebrow: "BASE PROFILE",
     title: "基础配置",
     description:
-      "集中维护 Mihomo 顶层字段：常规运行、认证、DNS、Tun、Sniffer、控制器与高级扩展。每个条目独立保存，可在生成订阅时复用；不包含节点和分流规则。",
+      "集中维护 Mihomo 顶层字段：常规运行、认证、DNS、Tun、Sniffer、控制器与高级扩展。点击条目进入编辑；保存后返回列表，可在生成订阅时复用。",
+    actions: state.baseConfigId || state.baseConfigDraft
+      ? ""
+      : `<button class="btn btn-primary" type="button" data-base-action="add-base-config"><span class="btn-icon">${ICONS.plus}</span><span>新建基础配置</span></button>`,
   });
+  const editing = Boolean(state.baseConfigId || state.baseConfigDraft);
+  if (!editing) {
+    if (!state.baseConfigs.length) {
+      renderInto(
+        `${head}<section class="card"><div class="empty-state"><span class="empty-icon" aria-hidden="true">${ICONS.sliders}</span><h3>还没有基础配置</h3><p>新建一个基础配置条目，维护端口、DNS、Tun、Sniffer 与其它顶层参数；保存后会显示在配置列表中。</p><button class="btn btn-primary" type="button" data-base-action="add-base-config"><span class="btn-icon">${ICONS.plus}</span><span>新建基础配置</span></button></div></section>`,
+        animate,
+      );
+      return;
+    }
+    const rows = state.baseConfigs
+      .map(
+        (item) => `
+          <button class="profile-row profile-row-button" type="button" data-base-action="open-base-config" data-id="${item.id}" aria-label="编辑基础配置 ${esc(item.name)}">
+            <span class="profile-row-main">
+              <span class="profile-row-heading">
+                <span class="profile-row-icon" aria-hidden="true">${ICONS.sliders}</span>
+                <span class="profile-row-copy">
+                  <span class="profile-row-title">${esc(item.name)}</span>
+                  <span class="profile-row-meta">
+                    <span class="tag is-on">基础配置</span>
+                    <span title="${esc(formatFullDate(item.updated_at))}">更新于 ${esc(relativeTime(item.updated_at))}</span>
+                  </span>
+                </span>
+              </span>
+              <span class="profile-row-desc">${esc(item.description || "未填写配置说明。")}</span>
+            </span>
+            <span class="profile-row-open">打开编辑 ${ICONS.edit}</span>
+          </button>
+        `,
+      )
+      .join("");
+    renderInto(
+      `${head}<section class="card profile-panel"><div class="profile-panel-head"><div><h3>已保存的基础配置</h3><p>点击任意条目进入编辑；可调整全部 Mihomo 顶层字段。</p></div><span class="table-card-count">${formatNumber(state.baseConfigs.length)} 个配置</span></div><div class="profile-list">${rows}</div></section>`,
+      animate,
+    );
+    return;
+  }
   const config = baseConfigCurrent();
   if (!config) {
     renderInto(
@@ -1105,9 +1402,8 @@ async function loadBaseConfigsPage(seq) {
     state.baseConfigs = data.base_configs || [];
     state.baseConfigsLoaded = true;
     state.baseConfigCollapsed = {};
-    if (!state.baseConfigId || !state.baseConfigs.some((item) => item.id === state.baseConfigId)) {
-      state.baseConfigId = state.baseConfigs[0]?.id || null;
-    }
+    state.baseConfigId = null;
+    state.baseConfigDraft = null;
     state.baseConfigDirty = false;
     state.baseConfigSaving = false;
     renderBaseConfigsPage(false);
@@ -1273,64 +1569,62 @@ function syncBaseConfigModuleEnabled(input) {
   }
 }
 
-async function selectBaseConfigById(value) {
-  const id = Number(value);
-  if (!id || id === state.baseConfigId) {
+function openBaseConfigEditor(id) {
+  const numeric = Number(id);
+  if (!numeric || !state.baseConfigs.some((item) => item.id === numeric)) {
     return;
   }
-  if (!state.baseConfigs.some((item) => item.id === id)) {
-    renderBaseConfigsPage(false);
-    return;
-  }
-  if (state.baseConfigDirty) {
-    const confirmed = await showConfirm({
-      title: "切换基础配置？",
-      message: "当前基础配置有未保存的更改，切换后这些修改会丢失。",
-      confirmLabel: "放弃更改并切换",
-      danger: true,
-    });
-    if (!confirmed) {
-      renderBaseConfigsPage(false);
-      return;
-    }
-  }
-  state.baseConfigId = id;
+  state.baseConfigId = numeric;
+  state.baseConfigDraft = null;
   state.baseConfigDirty = false;
   state.baseConfigCollapsed = {};
   renderBaseConfigsPage(false);
 }
 
-async function addBaseConfig() {
+async function backToBaseConfigList() {
   if (state.baseConfigDirty) {
     const confirmed = await showConfirm({
-      title: "新建基础配置？",
-      message: "当前基础配置有未保存的更改，新建后这些修改会丢失。",
-      confirmLabel: "放弃更改并新建",
+      title: "返回配置列表？",
+      message: "当前基础配置有未保存的更改，返回后这些修改会丢失。",
+      confirmLabel: "放弃更改并返回",
       danger: true,
     });
     if (!confirmed) {
       return;
     }
   }
-  const used = new Set(state.baseConfigs.map((item) => item.name.toLowerCase()));
-  let name = "新基础配置";
-  let suffix = 2;
-  while (used.has(name.toLowerCase())) {
-    name = `新基础配置 ${suffix}`;
-    suffix += 1;
-  }
+  state.baseConfigId = null;
+  state.baseConfigDraft = null;
+  state.baseConfigDirty = false;
+  state.baseConfigCollapsed = {};
+  await loadBaseConfigsPage(state.routeSeq);
+}
+
+async function addBaseConfig() {
   try {
-    const data = await api.createBaseConfig({ name, description: "" });
-    state.baseConfigs.push(data.base_config);
-    state.baseConfigs.sort((left, right) => left.id - right.id);
-    state.baseConfigId = data.base_config.id;
-    state.baseConfigDirty = false;
+    const data = await api.getDefaultBaseConfig();
+    const used = new Set(state.baseConfigs.map((item) => item.name.toLowerCase()));
+    let name = "新基础配置";
+    let suffix = 2;
+    while (used.has(name.toLowerCase())) {
+      name = `新基础配置 ${suffix}`;
+      suffix += 1;
+    }
+    state.baseConfigDraft = {
+      id: null,
+      name,
+      description: "",
+      config: data.config,
+      created_at: null,
+      updated_at: null,
+    };
+    state.baseConfigId = null;
+    state.baseConfigDirty = true;
     state.baseConfigCollapsed = {};
     renderBaseConfigsPage(false);
-    toast(`已创建基础配置「${name}」，请修改后点击“保存更改”`);
   } catch (error) {
     if (!accountHandler(error)) {
-      toast(error.message || "创建基础配置失败", "error");
+      toast(error.message || "无法准备新的基础配置", "error");
     }
   }
 }
@@ -1338,6 +1632,23 @@ async function addBaseConfig() {
 async function deleteBaseConfig() {
   const config = baseConfigCurrent();
   if (!config) {
+    return;
+  }
+  if (state.baseConfigDraft) {
+    const discard = await showConfirm({
+      title: "放弃新建基础配置？",
+      message: "当前基础配置还没有创建条目，放弃后尚未保存的草稿会丢失。",
+      confirmLabel: "放弃新建",
+      danger: true,
+    });
+    if (!discard) {
+      return;
+    }
+    state.baseConfigDraft = null;
+    state.baseConfigId = null;
+    state.baseConfigDirty = false;
+    state.baseConfigCollapsed = {};
+    await loadBaseConfigsPage(state.routeSeq);
     return;
   }
   const confirmed = await showConfirm({
@@ -1354,11 +1665,12 @@ async function deleteBaseConfig() {
   try {
     await api.deleteBaseConfig(config.id);
     state.baseConfigs = state.baseConfigs.filter((item) => item.id !== config.id);
-    state.baseConfigId = state.baseConfigs[0]?.id || null;
+    state.baseConfigId = null;
+    state.baseConfigDraft = null;
     state.baseConfigDirty = false;
     state.baseConfigCollapsed = {};
-    renderBaseConfigsPage(false);
     toast(`已删除基础配置「${config.name}」`);
+    await loadBaseConfigsPage(state.routeSeq);
   } catch (error) {
     if (!accountHandler(error)) {
       toast(error.message || "删除基础配置失败", "error");
@@ -1386,36 +1698,44 @@ async function saveBaseConfig() {
     document.getElementById("baseConfigName")?.focus();
     return;
   }
+  const isDraft = Boolean(state.baseConfigDraft);
   state.baseConfigSaving = true;
-  const button = document.querySelector('[data-base-action="save-base-config"]');
-  if (button) {
-    button.disabled = true;
-    button.textContent = "保存中…";
-  }
+  renderBaseConfigsPage(false);
   try {
-    const data = await api.updateBaseConfig(config.id, payload);
-    state.baseConfigs = state.baseConfigs.map((item) =>
-      item.id === config.id ? data.base_config : item,
-    );
+    const data = isDraft
+      ? await api.createBaseConfig(payload)
+      : await api.updateBaseConfig(config.id, payload);
+    if (isDraft) {
+      state.baseConfigs.push(data.base_config);
+      state.baseConfigs.sort((left, right) => left.id - right.id);
+    } else {
+      state.baseConfigs = state.baseConfigs.map((item) =>
+        item.id === config.id ? data.base_config : item,
+      );
+    }
+    state.baseConfigId = null;
+    state.baseConfigDraft = null;
     state.baseConfigDirty = false;
     state.baseConfigSaving = false;
-    renderBaseConfigsPage(false);
-    toast(`已保存基础配置「${data.base_config.name}」`);
+    state.baseConfigCollapsed = {};
+    toast(`已保存基础配置「${data.base_config.name}」，已返回配置列表`);
+    await loadBaseConfigsPage(state.routeSeq);
   } catch (error) {
     state.baseConfigSaving = false;
-    if (button) {
-      button.disabled = false;
-      button.textContent = "保存更改";
-    }
     if (!accountHandler(error)) {
       toast(error.message || "保存基础配置失败", "error");
+      renderBaseConfigsPage(false);
     }
   }
 }
 
-async function handleBaseConfigAction(action) {
+async function handleBaseConfigAction(action, trigger) {
   if (action === "add-base-config") {
     await addBaseConfig();
+  } else if (action === "open-base-config") {
+    openBaseConfigEditor(trigger?.dataset.id);
+  } else if (action === "back-to-base-configs") {
+    await backToBaseConfigList();
   } else if (action === "delete-base-config") {
     await deleteBaseConfig();
   } else if (action === "save-base-config") {
@@ -1976,6 +2296,69 @@ function subscriptionStatsHtml(subs) {
   `;
 }
 
+const SUBSCRIPTION_SYNC_INTERVALS = [0, 1, 3, 6, 12, 24, 48, 72, 168];
+
+function subscriptionSyncIntervalLabel(hours) {
+  const value = Number(hours || 0);
+  if (!value) {
+    return "关闭";
+  }
+  return value % 24 === 0 ? `每 ${value / 24} 天` : `每 ${value} 小时`;
+}
+
+function subscriptionSyncStatusHtml(sync) {
+  const interval = Number(sync?.interval_hours || 0);
+  if (!interval) {
+    return `<div class="subscription-sync-status"><span class="sync-state-dot" aria-hidden="true"></span><span>当前已关闭；只会通过“全部刷新”或单个订阅的“刷新”按钮手动更新。</span></div>`;
+  }
+  const bits = [
+    `<span class="sync-state-dot is-on" aria-hidden="true"></span>`,
+    `<span><strong>${esc(subscriptionSyncIntervalLabel(interval))}</strong>在后台重新抓取全部订阅，使用各订阅保存的 UA 与取订代理。</span>`,
+  ];
+  if (sync.next_run_at) {
+    bits.push(`<span class="sync-time-note">下次自动更新：<span title="${esc(formatFullDate(sync.next_run_at))}">${esc(formatShortDate(sync.next_run_at))}</span></span>`);
+  }
+  if (sync.last_attempt_at) {
+    bits.push(`<span class="sync-time-note">上次运行：<span title="${esc(formatFullDate(sync.last_attempt_at))}">${esc(relativeTime(sync.last_attempt_at))}</span></span>`);
+  }
+  if (sync.last_error) {
+    bits.push(`<span class="sync-error-note" title="${esc(sync.last_error)}">${esc(sync.last_error)}</span>`);
+  }
+  return `<div class="subscription-sync-status">${bits.join("")}</div>`;
+}
+
+function subscriptionSyncCardHtml() {
+  const sync = state.settings?.subscription_sync || { interval_hours: 0 };
+  const selected = Number(sync.interval_hours || 0);
+  const options = [...new Set([...SUBSCRIPTION_SYNC_INTERVALS, selected])]
+    .sort((left, right) => left - right)
+    .map(
+      (hours) =>
+        `<option value="${hours}" ${hours === selected ? "selected" : ""}>${esc(subscriptionSyncIntervalLabel(hours))}</option>`,
+    )
+    .join("");
+  const saving = state.subscriptionSyncSaving;
+  return `
+    <section class="card subscription-sync-card">
+      <div class="subscription-sync-copy">
+        <div class="subscription-sync-title">
+          <span class="settings-card-icon" aria-hidden="true">${ICONS.refresh}</span>
+          <div>
+            <h3>订阅定时更新</h3>
+            <p>按固定间隔在后台同步全部订阅；每个订阅仍使用自己的下载 UA、是否经代理和节点处理设置。</p>
+          </div>
+        </div>
+        ${subscriptionSyncStatusHtml(sync)}
+      </div>
+      <div class="subscription-sync-control">
+        <label class="field-label" for="subscriptionSyncInterval">自动更新频率</label>
+        <select class="filter-control" id="subscriptionSyncInterval" ${saving ? "disabled" : ""}>${options}</select>
+        <button class="btn btn-secondary btn-sm" type="button" data-action="save-subscription-schedule" ${saving ? "disabled" : ""}>${saving ? "保存中…" : "保存定时更新"}</button>
+      </div>
+    </section>
+  `;
+}
+
 function renderSubscriptionsPage(animate = true) {
   const subs = state.subscriptions;
   const busy = Boolean(state.syncingId || state.batchSyncing);
@@ -2000,6 +2383,7 @@ function renderSubscriptionsPage(animate = true) {
     renderInto(
       `
       ${head}
+      ${subscriptionSyncCardHtml()}
       <section class="card">
         <div class="empty-state">
           <span class="empty-icon" aria-hidden="true">${ICONS.inbox}</span>
@@ -2022,6 +2406,7 @@ function renderSubscriptionsPage(animate = true) {
     `
     ${head}
     ${subscriptionStatsHtml(subs)}
+    ${subscriptionSyncCardHtml()}
     <section class="card">
       <div class="table-card-head">
         <h3>已添加的订阅</h3>
@@ -2143,12 +2528,21 @@ async function loadSubscriptionsPage(seq) {
     ),
   );
   try {
-    const data = await api.listSubscriptions();
+    const [data, settingsData] = await Promise.all([
+      api.listSubscriptions(),
+      api.getSettings(),
+    ]);
     if (seq !== state.routeSeq) {
       return;
     }
     state.subscriptions = data.subscriptions;
     state.subscriptionsLoaded = true;
+    state.settings = settingsData.settings;
+    state.settingsLoaded = true;
+    if (state.meta && settingsData.settings?.proxy) {
+      state.meta.fetch_proxy_configured = settingsData.settings.proxy.configured;
+      state.meta.fetch_proxy_source = settingsData.settings.proxy.source;
+    }
     updateNavCounts();
     renderSubscriptionsPage(true);
   } catch (error) {
@@ -2159,6 +2553,40 @@ async function loadSubscriptionsPage(seq) {
       return;
     }
     renderInto(loadErrorHtml("订阅管理", error.message, "retry-subscriptions"));
+  }
+}
+
+async function saveSubscriptionSyncSetting() {
+  if (state.subscriptionSyncSaving) {
+    return;
+  }
+  const select = document.getElementById("subscriptionSyncInterval");
+  if (!select) {
+    return;
+  }
+  const intervalHours = Number(select.value);
+  state.subscriptionSyncSaving = true;
+  renderSubscriptionsPage(false);
+  try {
+    const data = await api.updateSubscriptionSync({ interval_hours: intervalHours });
+    state.settings = {
+      ...(state.settings || {}),
+      subscription_sync: data.subscription_sync,
+    };
+    toast(
+      intervalHours
+        ? `订阅定时更新已设置为${subscriptionSyncIntervalLabel(intervalHours)}`
+        : "已关闭订阅定时更新",
+    );
+  } catch (error) {
+    if (!accountHandler(error)) {
+      toast(error.message || "保存订阅定时更新设置失败", "error");
+    }
+  } finally {
+    state.subscriptionSyncSaving = false;
+    if (state.user && state.route === "/subscriptions") {
+      renderSubscriptionsPage(false);
+    }
   }
 }
 
@@ -2320,9 +2748,15 @@ function currentProxyHelp() {
     if (state.meta.fetch_proxy_source === "system") {
       return "已检测到系统代理；勾选后会经它下载订阅，适合直连不稳定的机场。";
     }
-    return "服务端已配置出站代理；勾选后抓取订阅时会经由该代理下载。";
+    return "已配置订阅抓取代理；勾选后抓取订阅时会经由该代理下载。";
   }
-  return "当前服务端未配置出站代理；勾选后同步会失败。可在启动时通过 --fetch-proxy 配置。";
+  return "当前未配置订阅抓取代理；勾选后同步会失败。可在“设置”页面添加网络代理，或使用启动参数 --fetch-proxy。";
+}
+
+function syncSubscriptionUaPreset() {
+  const value = dom.subUa.value.trim();
+  const presets = [...dom.subUaPreset.options].map((option) => option.value).filter(Boolean);
+  dom.subUaPreset.value = presets.includes(value) ? value : "";
 }
 
 function updateRenamePreview() {
@@ -2333,7 +2767,7 @@ function updateRenamePreview() {
     return;
   }
   const airport = dom.subName.value.trim() || "测试机场";
-  const template = dom.subRenameTemplate.value || "{airport} · {name}";
+  const template = dom.subRenameTemplate.value || DEFAULT_TEMPLATE;
   const values = {
     airport,
     name: "香港 01",
@@ -2363,10 +2797,11 @@ function openSubscriptionDrawer(subscription = null) {
   dom.urlHelp.textContent = editing
     ? `当前链接主机：${subscription.link_host || "未知"}。留空保留原链接；填写新链接会替换并重新同步。`
     : "需返回完整的 Clash/Mihomo YAML，支持 http/https。";
-  dom.subUa.value = editing ? subscription.user_agent : DEFAULT_UA;
+  dom.subUa.value = editing ? subscription.user_agent : "";
+  syncSubscriptionUaPreset();
   dom.subUseProxy.checked = editing ? Boolean(subscription.use_proxy) : false;
   dom.subFilterInvalid.checked = editing ? Boolean(subscription.filter_invalid) : true;
-  dom.subDedupeEnabled.checked = editing ? Boolean(subscription.dedupe_enabled) : false;
+  dom.subDedupeEnabled.checked = editing ? Boolean(subscription.dedupe_enabled) : true;
   dom.subRenameEnabled.checked = editing ? Boolean(subscription.rename_enabled) : true;
   dom.subRenameTemplate.value = editing
     ? subscription.rename_template
@@ -2866,7 +3301,7 @@ function handlePageClick(event) {
   const baseTrigger = event.target.closest("[data-base-action]");
   if (baseTrigger) {
     if (!baseTrigger.disabled) {
-      handleBaseConfigAction(baseTrigger.dataset.baseAction);
+      handleBaseConfigAction(baseTrigger.dataset.baseAction, baseTrigger);
     }
     return;
   }
@@ -2884,6 +3319,8 @@ function handlePageClick(event) {
   const action = trigger.dataset.action;
   if (action === "add-subscription") {
     openSubscriptionDrawer();
+  } else if (action === "save-subscription-schedule") {
+    saveSubscriptionSyncSetting();
   } else if (action === "sync-all") {
     syncAll();
   } else if (action === "dedupe-subscription") {
@@ -2915,6 +3352,8 @@ function handlePageClick(event) {
     loadNodesPage(++state.routeSeq);
   } else if (action === "retry-base-configs") {
     loadBaseConfigsPage(++state.routeSeq);
+  } else if (action === "retry-settings") {
+    loadSettingsPage(++state.routeSeq);
   } else if (action === "retry-deliveries") {
     loadDeliveriesPage(++state.routeSeq);
   } else if (action === "refresh-overview" || action === "retry-overview") {
@@ -2924,10 +3363,6 @@ function handlePageClick(event) {
 
 function handlePageChange(event) {
   const target = event.target;
-  if (target.id === "baseConfigSelect") {
-    selectBaseConfigById(target.value);
-    return;
-  }
   if (target.closest("[data-base-config-form]")) {
     if (target.matches("[data-module-enable]")) {
       syncBaseConfigModuleEnabled(target);
@@ -3000,6 +3435,7 @@ function bindEvents() {
   dom.pageRoot.addEventListener("click", handlePageClick);
   dom.pageRoot.addEventListener("change", handlePageChange);
   dom.pageRoot.addEventListener("input", handlePageInput);
+  dom.pageRoot.addEventListener("submit", handleSettingsSubmit);
   dom.pageRoot.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" && event.key !== " ") {
       return;
@@ -3043,9 +3479,16 @@ function bindEvents() {
   dom.deliveryDrawerForm.addEventListener("submit", saveDelivery);
   dom.deliveryDrawerForm.addEventListener("input", () => hideDeliveryDrawerError());
   dom.subscriptionForm.addEventListener("submit", handleSubscriptionSubmit);
-  dom.subscriptionForm.addEventListener("input", () => {
+  dom.subscriptionForm.addEventListener("input", (event) => {
     hideDrawerError();
     updateRenamePreview();
+    if (event.target === dom.subUa) {
+      syncSubscriptionUaPreset();
+    }
+  });
+  dom.subUaPreset.addEventListener("change", () => {
+    dom.subUa.value = dom.subUaPreset.value;
+    dom.subUa.dispatchEvent(new Event("input", { bubbles: true }));
   });
   dom.subRenameEnabled.addEventListener("change", updateRenamePreview);
   dom.renameTokenPalette.addEventListener("click", (event) => {
@@ -3120,6 +3563,7 @@ function collectDom() {
     subUrl: $("#subUrl"),
     urlHelp: $("#urlHelp"),
     subUa: $("#subUa"),
+    subUaPreset: $("#subUaPreset"),
     subUseProxy: $("#subUseProxy"),
     proxyHelp: $("#proxyHelp"),
     subFilterInvalid: $("#subFilterInvalid"),
@@ -3387,18 +3831,9 @@ async function loadPoliciesPage(seq) {
     state.policiesLoaded = true;
     updateNavCounts();
 
-    if (!state.policyId || !state.policies.some((item) => item.id === state.policyId)) {
-      state.policyId = state.policies.length ? state.policies[0].id : null;
-    }
+    state.policyId = null;
     state.policyDetail = null;
     state.policyDirty = false;
-    if (state.policyId) {
-      const detail = await api.getPolicy(state.policyId);
-      if (seq !== state.routeSeq) {
-        return;
-      }
-      state.policyDetail = detail;
-    }
     if (!["groups", "rules"].includes(state.policyTab)) {
       state.policyTab = "groups";
     }
@@ -3467,30 +3902,59 @@ function renderPolicyEmptyPage() {
     : `<section class="card"><div class="empty-state"><h3>还没有可用的模板</h3><p>请先确认服务端已初始化规则集和策略模板。</p></div></section>`;
 }
 
+function renderPolicyListPage() {
+  const rows = state.policies
+    .map(
+      (policy) => `
+        <button class="profile-row profile-row-button" type="button" data-policy-action="open-policy" data-policy-id="${policy.id}" aria-label="编辑策略方案 ${esc(policy.name)}">
+          <span class="profile-row-main">
+            <span class="profile-row-heading">
+              <span class="profile-row-icon" aria-hidden="true">${ICONS.route}</span>
+              <span class="profile-row-copy">
+                <span class="profile-row-title">${esc(policy.name)}</span>
+                <span class="profile-row-meta">
+                  <span class="tag is-on">${esc(policyTemplateName(policy.template))}</span>
+                  <span>${formatNumber(policy.group_count || 0)} 个策略组</span>
+                  <span>${formatNumber(policy.rule_count || 0)} 条分流规则</span>
+                  <span title="${esc(formatFullDate(policy.updated_at))}">更新于 ${esc(relativeTime(policy.updated_at))}</span>
+                </span>
+              </span>
+            </span>
+            <span class="profile-row-desc">${esc(policy.description || "未填写方案说明。")}</span>
+          </span>
+          <span class="profile-row-open">打开编辑 ${ICONS.edit}</span>
+        </button>
+      `,
+    )
+    .join("");
+  return `
+    <section class="card profile-panel">
+      <div class="profile-panel-head">
+        <div>
+          <h3>已保存的策略方案</h3>
+          <p>点击任意条目进入策略组和分流规则编辑；保存后返回这里。</p>
+        </div>
+        <span class="table-card-count">${formatNumber(state.policies.length)} 个方案</span>
+      </div>
+      <div class="profile-list">${rows}</div>
+    </section>
+  `;
+}
+
 function renderPolicyToolbar(policy) {
   const dirty = state.policyDirty;
   return `
     <section class="card policy-toolbar">
       <div class="policy-toolbar-main">
-        <label class="field-label" for="policySelect">策略方案</label>
         <div class="policy-select-row">
-          <select class="filter-control policy-select" id="policySelect" ${state.policySaving ? "disabled" : ""}>
-            ${state.policies
-              .map(
-                (item) =>
-                  `<option value="${item.id}" ${item.id === policy.id ? "selected" : ""}>${esc(item.name)}</option>`,
-              )
-              .join("")}
-          </select>
+          <button class="btn btn-secondary btn-sm" type="button" data-policy-action="back-to-policies">← 返回方案列表</button>
           <span class="tag is-on">${esc(policyTemplateName(policy.template))}</span>
           <span class="policy-save-state ${dirty ? "is-dirty" : ""}">${state.policySaving ? "正在保存…" : dirty ? "未保存更改" : "已保存"}</span>
         </div>
+        <h3 class="policy-editor-name">${esc(policy.name)}</h3>
         <p class="policy-desc">${esc(policy.description || "")}</p>
       </div>
       <div class="policy-toolbar-actions">
-        <button class="btn btn-secondary btn-sm" type="button" data-policy-action="open-template-dialog">
-          <span class="btn-icon">${ICONS.plus}</span><span>从模板新建</span>
-        </button>
         <button class="btn btn-secondary btn-sm" type="button" data-policy-action="delete-policy" ${state.policySaving ? "disabled" : ""}>删除方案</button>
         <button class="btn btn-primary btn-sm" type="button" data-policy-action="save-policy" ${!dirty || state.policySaving ? "disabled" : ""}>${state.policySaving ? "保存中…" : "保存更改"}</button>
       </div>
@@ -3646,10 +4110,18 @@ function renderPoliciesPage(animate = true) {
     eyebrow: "POLICY STUDIO",
     title: "策略与分流",
     description:
-      "用原生 Mihomo 策略组、规则集和自定义规则组织出口。策略组可拖拽排序；点击“编辑”在同一个弹窗里管理成员和应用的规则集；分流规则从上到下匹配。",
+      "按条目管理 Mihomo 策略方案：点击一个方案进入编辑，保存后返回列表。策略组可拖拽排序；点击“编辑”在同一个弹窗里管理成员和应用的规则集；分流规则从上到下匹配。",
+    actions: state.policyId
+      ? ""
+      : `<button class="btn btn-primary" type="button" data-policy-action="open-template-dialog"><span class="btn-icon">${ICONS.plus}</span><span>从模板新建</span></button>`,
   });
   if (!state.policies.length) {
-    renderInto(`${head}${renderPolicyEmptyPage()}`, animate);
+    const empty = `<section class="card"><div class="empty-state"><span class="empty-icon" aria-hidden="true">${ICONS.route}</span><h3>还没有策略方案</h3><p>从模板新建一个策略方案；保存后会显示在方案列表中，点击条目即可进入编辑。</p></div></section>`;
+    renderInto(`${head}${empty}${renderPolicyEmptyPage()}`, animate);
+    return;
+  }
+  if (!state.policyId) {
+    renderInto(`${head}${renderPolicyListPage()}`, animate);
     return;
   }
   const policy = policyCurrent();
@@ -4426,25 +4898,10 @@ function policyNewGroupKey() {
   return `custom_${index}`;
 }
 
-async function selectPolicyById(id) {
+async function openPolicyEditor(id) {
   const numeric = Number(id);
-  if (!numeric || numeric === state.policyId) {
+  if (!numeric || !state.policies.some((item) => item.id === numeric)) {
     return;
-  }
-  if (!state.policies.some((item) => item.id === numeric)) {
-    return;
-  }
-  if (state.policyDirty) {
-    const ok = await showConfirm({
-      title: "切换策略方案？",
-      message: "当前方案有未保存的更改，切换后这些修改会丢失。",
-      confirmLabel: "放弃更改并切换",
-      danger: true,
-    });
-    if (!ok) {
-      renderPoliciesPage(false);
-      return;
-    }
   }
   state.policyId = numeric;
   state.policyDetail = null;
@@ -4463,8 +4920,29 @@ async function selectPolicyById(id) {
       return;
     }
     toast(error.message || "读取策略方案失败", "error");
+    state.policyId = null;
+    state.policyDetail = null;
     await loadPoliciesPage(state.routeSeq);
   }
+}
+
+async function backToPolicyList() {
+  if (state.policyDirty) {
+    const ok = await showConfirm({
+      title: "返回方案列表？",
+      message: "当前策略方案有未保存的更改，返回后这些修改会丢失。",
+      confirmLabel: "放弃更改并返回",
+      danger: true,
+    });
+    if (!ok) {
+      return;
+    }
+  }
+  state.policyId = null;
+  state.policyDetail = null;
+  state.policyDirty = false;
+  state.policyTab = "groups";
+  await loadPoliciesPage(state.routeSeq);
 }
 
 function updatePolicySummary(policy) {
@@ -4491,6 +4969,7 @@ async function saveCurrentPolicy() {
   if (!policy || !state.policyDirty || state.policySaving) {
     return;
   }
+  let saved = false;
   state.policySaving = true;
   renderPoliciesPage(false);
   try {
@@ -4501,15 +4980,18 @@ async function saveCurrentPolicy() {
       rules: policy.rules,
       match_target: policy.match_target,
     });
-    state.policyDetail = data;
-    state.policyDirty = false;
     updatePolicySummary(data.policy);
     try {
       state.policyRuleSets = (await api.listRuleSets()).rule_sets;
     } catch {
       // 规则集引用计数刷新失败不影响策略方案保存结果。
     }
-    toast(`已保存策略方案「${data.policy.name}」`);
+    state.policyId = null;
+    state.policyDetail = null;
+    state.policyDirty = false;
+    state.policyTab = "groups";
+    saved = true;
+    toast(`已保存策略方案「${data.policy.name}」，已返回方案列表`);
   } catch (error) {
     if (!accountHandler(error)) {
       toast(error.message || "保存策略方案失败", "error");
@@ -4517,7 +4999,11 @@ async function saveCurrentPolicy() {
   } finally {
     state.policySaving = false;
     if (state.user && state.route === "/policies") {
-      renderPoliciesPage(false);
+      if (saved) {
+        await loadPoliciesPage(state.routeSeq);
+      } else {
+        renderPoliciesPage(false);
+      }
     }
   }
 }
@@ -4836,6 +5322,10 @@ async function handlePolicyAction(action, trigger) {
   }
   if (action === "open-template-dialog") {
     await openPolicyTemplateDialog(trigger.dataset.template || null);
+  } else if (action === "open-policy") {
+    await openPolicyEditor(trigger.dataset.policyId);
+  } else if (action === "back-to-policies") {
+    await backToPolicyList();
   } else if (action === "retry-policies") {
     state.routeSeq += 1;
     await loadPoliciesPage(state.routeSeq);
@@ -5245,10 +5735,6 @@ function handlePolicyDialogInput(event) {
 }
 
 function handlePolicyPageChange(target) {
-  if (target.id === "policySelect") {
-    selectPolicyById(target.value);
-    return true;
-  }
   const policy = policyCurrent();
   if (!policy) {
     return false;
