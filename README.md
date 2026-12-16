@@ -139,7 +139,7 @@ GHCR 可见性：
    TZ=Asia/Shanghai
    ```
 
-   `SUBLOOM_ADMIN_PASSWORD` 只在数据库还没有管理员时用于首次创建；之后修改 `.env` 不会重置密码。如果不设置，首次启动会随机生成并保存到 `data/initial_admin_password.txt`。
+   `SUBLOOM_ADMIN_PASSWORD` 只在数据库还没有管理员时用于首次创建；之后修改 `.env` 不会重置密码。如果不设置，首次启动会随机生成并保存到 `data/initial_admin_password.txt`（文件内是 `username: ...` 和 `password: ...` 两行，权限 `0600`）。
 
 4. 拉取镜像并后台启动：
 
@@ -176,6 +176,8 @@ docker compose stop subloom
 docker compose run --rm subloom --reset-admin-password '新密码至少8位'
 docker compose up -d
 ```
+
+入口脚本会在未指定 `--data-dir` 时自动为一次性命令补上容器数据目录 `/data`，因此该命令操作的是已持久化的数据库。
 
 ### 本地构建（开发用）
 
