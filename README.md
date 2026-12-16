@@ -6,7 +6,7 @@
 
 - **账号登录**：用户名/密码登录，PBKDF2 哈希存储密码，HttpOnly + SameSite=Strict 会话 Cookie，支持退出登录。登录后可在“设置”页面输入当前密码，修改管理员用户名或密码；保存会注销其他登录会话并轮换当前会话。
 - **订阅管理**：新增、编辑、删除、单个刷新、全部刷新；页面内可设置后台“订阅定时更新”的频率。
-  - 机场名、订阅链接、下载用 User-Agent：UA 预设与 SublinkPro 一致（`clash.meta`、`clash`、`v2ray`、`clash-verge/v1.5.1`），也支持直接输入自定义值；每个订阅每次拉取只发送一个 UA，留空时按 `clash.meta` 发送
+  - 机场名、订阅链接、下载用 User-Agent：UA 预设与 SublinkPro 一致（`clash.meta`、`clash`、`v2ray`、`clash-verge/v1.5.1`），也支持直接输入自定义值；每个订阅每次拉取只发送一个 UA，留空时按 `clash.meta` 发送。升级时保存为旧默认 `clash.meta/1.19.35` 的 UA 会迁移为 `clash.meta`，其它自定义 UA 保持不变
   - 是否经代理获取订阅
   - 是否过滤非法/假节点
   - 节点去重默认开启；每个订阅仍可单独关闭，并提供行内“节点去重”按钮

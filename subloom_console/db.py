@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -167,6 +167,7 @@ def initialize(db_path: Path) -> None:
         _migrate_nodes(connection, previous_version)
         _migrate_policy_region_groups(connection, previous_version)
         _migrate_rename_templates(connection, previous_version)
+        _migrate_default_user_agent(connection, previous_version)
         _seed_rule_sets(connection)
         _seed_base_configs(connection, previous_version)
         connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -274,6 +275,19 @@ def _migrate_rename_templates(
                 "UPDATE subscriptions SET rename_template = ? WHERE id = ?",
                 ("{airport} · {flag}{region}", row["id"]),
             )
+
+
+def _migrate_default_user_agent(
+    connection: sqlite3.Connection, previous_version: int
+) -> None:
+    """v8：旧默认 UA 改为 SublinkPro 同款的版本无关默认值。"""
+
+    if previous_version >= 8:
+        return
+    connection.execute(
+        "UPDATE subscriptions SET user_agent = ? WHERE user_agent = ?",
+        ("clash.meta", "clash.meta/1.19.35"),
+    )
 
 
 def _migrate_policy_region_groups(

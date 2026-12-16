@@ -419,7 +419,7 @@ class AuthAndDatabaseTests(unittest.TestCase):
         db.initialize(legacy_path)
         migrated = db.connect(legacy_path)
         row = migrated.execute(
-            "SELECT name, filter_invalid, dedupe_enabled, rename_template, removed_invalid_count, removed_duplicate_count, traffic_total FROM subscriptions"
+            "SELECT name, filter_invalid, dedupe_enabled, rename_template, user_agent, removed_invalid_count, removed_duplicate_count, traffic_total FROM subscriptions"
         ).fetchone()
         self.assertEqual(
             migrated.execute("PRAGMA user_version").fetchone()[0],
@@ -437,6 +437,7 @@ class AuthAndDatabaseTests(unittest.TestCase):
         self.assertEqual(row["filter_invalid"], 1)
         self.assertEqual(row["dedupe_enabled"], 1)
         self.assertEqual(row["rename_template"], "{airport} · {flag}{region}")
+        self.assertEqual(row["user_agent"], "clash.meta")
         self.assertEqual(row["removed_duplicate_count"], 4)
         self.assertEqual(row["removed_invalid_count"], 0)
         self.assertIsNone(row["traffic_total"])
