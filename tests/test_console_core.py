@@ -2132,6 +2132,64 @@ class DeliveryServiceTests(unittest.TestCase):
             deliveries.get_delivery(self.db_path, delivery["id"])
         self.assertEqual(caught.exception.status, 404)
 
+    def test_reality_short_id_hex_lookalike_is_quoted_in_yaml(self):
+        connection = db.connect(self.db_path)
+        try:
+            row = connection.execute(
+                "SELECT id, raw_json FROM nodes ORDER BY id LIMIT 1"
+            ).fetchone()
+            proxy = json.loads(row["raw_json"])
+            proxy["reality-opts"] = {
+                "public-key": "test-public-key",
+                "short-id": "4711e3",
+            }
+            connection.execute(
+                "UPDATE nodes SET raw_json = ? WHERE id = ?",
+                (json.dumps(proxy, ensure_ascii=False), row["id"]),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        delivery = deliveries.create_delivery(
+            self.db_path,
+            {
+                "name": "REALITY 测试",
+                "subscription_ids": [1],
+                "policy_id": self.policy["id"],
+                "base_config_id": self.base_config["id"],
+            },
+        )
+        yaml_text = deliveries.preview_delivery(self.db_path, delivery["id"])["yaml"]
+
+        self.assertIsNotNone(
+            re.search(r"short-id:\s*(['\"])4711e3\1", yaml_text),
+            "REALITY short-id 必须显式加引号，避免被 YAML 解析成浮点数",
+        )
+
+        # Mihomo 的 YAML 解析器把不带小数点的指数样式当成浮点数；
+        # 用同一个数字规则加载，确保输出不会从字符串变成 4711000.0。
+        class ExponentFloatLoader(yaml.SafeLoader):
+            pass
+
+        ExponentFloatLoader.yaml_implicit_resolvers = {
+            key: list(value)
+            for key, value in yaml.SafeLoader.yaml_implicit_resolvers.items()
+        }
+        ExponentFloatLoader.add_implicit_resolver(
+            "tag:yaml.org,2002:float",
+            re.compile(r"^(?:[-+]?[0-9][0-9_]*[eE][-+]?[0-9]+)$"),
+            list("-+0123456789"),
+        )
+        parsed = yaml.load(yaml_text, Loader=ExponentFloatLoader)
+        short_ids = [
+            proxy["reality-opts"]["short-id"]
+            for proxy in parsed["proxies"]
+            if isinstance(proxy.get("reality-opts"), dict)
+            and "short-id" in proxy["reality-opts"]
+        ]
+        self.assertEqual(short_ids, ["4711e3"])
+        self.assertIsInstance(short_ids[0], str)
+
 
 if __name__ == "__main__":
     unittest.main()

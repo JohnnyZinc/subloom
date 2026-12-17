@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 import regex as regex_engine
-import yaml
 
 from . import db
 from .policy_catalog import (
@@ -21,6 +20,7 @@ from .policy_catalog import (
     TEMPLATE_INFO_BY_KEY,
     build_template_config,
 )
+from .yaml_output import dump_mihomo_yaml
 
 
 GROUP_TYPES = {"select", "url-test", "fallback", "load-balance"}
@@ -992,16 +992,12 @@ def build_preview(
     else:
         errors.append("兜底规则 MATCH 引用了不存在的策略组")
 
-    yaml_document = yaml.safe_dump(
+    yaml_document = dump_mihomo_yaml(
         {
             "proxy-groups": yaml_groups,
             "rule-providers": providers,
             "rules": yaml_rules,
-        },
-        allow_unicode=True,
-        sort_keys=False,
-        default_flow_style=False,
-        width=1000,
+        }
     )
     errors = list(dict.fromkeys(errors))
     return {

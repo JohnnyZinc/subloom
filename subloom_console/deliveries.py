@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import yaml
 
 from . import base_configs, db, policies, subscriptions
+from .yaml_output import dump_mihomo_yaml
 
 
 class DeliveryError(RuntimeError):
@@ -432,13 +433,7 @@ def _build_yaml(
     full_config["rule-providers"] = fragment.get("rule-providers", {})
     full_config["rules"] = fragment.get("rules", [])
 
-    yaml_text = YAML_HEADER + yaml.safe_dump(
-        full_config,
-        allow_unicode=True,
-        sort_keys=False,
-        default_flow_style=False,
-        width=1000,
-    )
+    yaml_text = YAML_HEADER + dump_mihomo_yaml(full_config)
     stats = {
         "node_count": len(proxies),
         "subscription_count": len(selected_subscriptions),

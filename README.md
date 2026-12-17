@@ -353,6 +353,7 @@ upload=...; download=...; total=...; expire=...
 - 条目卡片提供复制链接、下载 YAML、打开 YAML；删除操作位于编辑抽屉底部并带确认提示；
 - 选择一个或多个订阅来源；生成时读取这些订阅当前的全部节点；
 - 绑定一个策略方案和一个基础配置；
+- 对 YAML 1.1/1.2 可能被解读为数字的字符串自动加引号，例如 REALITY 的 `short-id` 值 `4711e3` 会输出为 `short-id: '4711e3'`，避免被 Mihomo 的 YAML 解析器当成科学计数法数字；
 - 组装完整 Mihomo YAML：基础配置顶层字段 + `proxies` + `proxy-groups` + `rule-providers` + `rules`（含 MATCH）；
 - 只写入启用的规则与实际引用的 rule-provider；
 - 将基础配置里的手动 `proxy-server-nameserver-policy` 与所选订阅的 `dns_policy_json` 合并；同一域名解析器不一致时报冲突并停止生成；
