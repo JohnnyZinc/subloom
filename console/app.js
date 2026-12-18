@@ -16,6 +16,13 @@ import {
   parseBaseConfigHostsMap,
   serializeBaseConfigHostsMap,
 } from "./base-config-schema.js";
+import {
+  RULE_DRAG_HOLD_MS,
+  RULE_DRAG_SLOP_PX,
+  moveRuleByInsertIndex,
+  ruleDropIndicator,
+  ruleDropInsertIndex,
+} from "./rule-reorder.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
@@ -148,6 +155,7 @@ const state = {
   policyRuleSetQuery: "",
   policyDragKey: null,
   policyDragTarget: null,
+  policyRulePress: null,
   baseConfigs: [],
   baseConfigsLoaded: false,
   baseConfigId: null,
@@ -578,6 +586,7 @@ function setActiveNav(path) {
 }
 
 function renderInto(html, animate = true) {
+  cancelPolicyRulePress();
   dom.pageRoot.innerHTML = html;
   if (animate) {
     dom.pageRoot.firstElementChild?.classList.add("page-enter");
@@ -3451,6 +3460,12 @@ function bindEvents() {
   dom.pageRoot.addEventListener("dragover", handlePolicyDragOver);
   dom.pageRoot.addEventListener("drop", handlePolicyDrop);
   dom.pageRoot.addEventListener("dragend", handlePolicyDragEnd);
+  dom.pageRoot.addEventListener("pointerdown", handlePolicyRulePointerDown);
+  window.addEventListener("pointermove", handlePolicyRulePointerMove, { passive: false });
+  window.addEventListener("pointerup", handlePolicyRulePointerUp);
+  window.addEventListener("pointercancel", handlePolicyRulePointerCancel);
+  window.addEventListener("scroll", handlePolicyRuleScroll, { passive: true });
+  window.addEventListener("blur", cancelPolicyRulePress);
   dom.policyOverlay.addEventListener("click", (event) => {
     if (event.target === dom.policyOverlay || event.target.closest("[data-policy-dialog-close]")) {
       closePolicyDialog();
@@ -3517,7 +3532,9 @@ function bindEvents() {
     if (event.key !== "Escape") {
       return;
     }
-    if (!dom.confirmOverlay.hidden) {
+    if (state.policyRulePress) {
+      cancelPolicyRulePress();
+    } else if (!dom.confirmOverlay.hidden) {
       closeConfirm(false);
     } else if (!dom.policyOverlay.hidden) {
       closePolicyDialog();
@@ -4160,7 +4177,7 @@ function renderPolicyRulesTab(policy) {
         : `${rule.type || "?"},${rule.value || "?"},${targetText}${rule.no_resolve ? ",no-resolve" : ""}`;
       return `
         <div class="policy-rule-card ${rule.enabled ? "" : "is-disabled"}" data-policy-rule-row="${index}" data-policy-rule-kind="${isRuleSet ? "rule-set" : "custom"}">
-          <div class="policy-rule-order">${String(index + 1).padStart(2, "0")}</div>
+          <div class="policy-rule-order" title="长按条目拖动可调整顺序">${String(index + 1).padStart(2, "0")}</div>
           <div class="policy-rule-body">
             <div class="policy-rule-head">
               ${isRuleSet
@@ -4191,7 +4208,7 @@ function renderPolicyRulesTab(policy) {
       <div class="policy-section-head">
         <div>
           <h3>分流规则</h3>
-          <p>规则从上到下匹配，第一条命中生效。可以添加自定义匹配条件或从规则集目录添加 RULE-SET；MATCH 固定最后一条。任何策略组都可作为出口。</p>
+          <p>规则从上到下匹配，第一条命中生效。长按条目并拖动可调整顺序，右侧 ↑ ↓ 可逐条微调；MATCH 固定最后一条。可以添加自定义匹配条件或从规则集目录添加 RULE-SET，任何策略组都可作为出口。</p>
         </div>
         <div class="policy-rule-add-actions">
           <button class="btn btn-primary btn-sm" type="button" data-policy-action="add-custom-rule"><span class="btn-icon">${ICONS.plus}</span><span>添加自定义规则</span></button>
@@ -5875,6 +5892,303 @@ function handlePolicyDrop(event) {
 
 function handlePolicyDragEnd() {
   resetPolicyDrag();
+}
+
+/* ---------- rule list: long-press drag reorder ---------- */
+
+function policyRuleRows() {
+  return $$("[data-policy-rule-row]", dom.pageRoot);
+}
+
+function policyRuleDragSpeed(clientY) {
+  const edge = 76;
+  const maxSpeed = 18;
+  if (clientY < edge) {
+    return -maxSpeed * Math.min(1, (edge - clientY) / edge);
+  }
+  const bottomEdge = window.innerHeight - edge;
+  if (clientY > bottomEdge) {
+    return maxSpeed * Math.min(1, (clientY - bottomEdge) / edge);
+  }
+  return 0;
+}
+
+function stopPolicyRuleAutoScroll(press) {
+  press.scrollSpeed = 0;
+  press.scrollTime = 0;
+  if (press.scrollFrame) {
+    cancelAnimationFrame(press.scrollFrame);
+    press.scrollFrame = 0;
+  }
+}
+
+function queuePolicyRuleAutoScroll(press) {
+  if (press.scrollFrame) {
+    return;
+  }
+  press.scrollFrame = requestAnimationFrame((time) => {
+    press.scrollFrame = 0;
+    if (state.policyRulePress !== press || press.phase !== "dragging") {
+      return;
+    }
+    const speed = press.scrollSpeed;
+    if (!speed || press.row.isConnected === false) {
+      return;
+    }
+    const elapsed = press.scrollTime ? Math.min(48, time - press.scrollTime) : 16;
+    press.scrollTime = time;
+    window.scrollBy(0, (speed * elapsed) / 16);
+    updatePolicyRuleDropTarget(press, press.lastY);
+    queuePolicyRuleAutoScroll(press);
+  });
+}
+
+function setPolicyRuleDropIndicator(press, row, position) {
+  if (press.targetRow === row && press.targetPosition === position) {
+    return;
+  }
+  if (press.targetRow) {
+    press.targetRow.classList.remove("is-drag-over-before", "is-drag-over-after");
+  }
+  press.targetRow = row || null;
+  press.targetPosition = position || null;
+  if (press.targetRow) {
+    press.targetRow.classList.add(position === "after" ? "is-drag-over-after" : "is-drag-over-before");
+  }
+}
+
+function updatePolicyRuleDropTarget(press, clientY) {
+  const rows = policyRuleRows();
+  const midpoints = rows.map((row) => {
+    const rect = row.getBoundingClientRect();
+    return rect.top + rect.height / 2;
+  });
+  const sourceIndex = rows.indexOf(press.row);
+  if (sourceIndex < 0) {
+    setPolicyRuleDropIndicator(press, null, null);
+    return;
+  }
+  press.sourceIndex = sourceIndex;
+  press.insertIndex = ruleDropInsertIndex(midpoints, sourceIndex, clientY);
+  const remaining = rows.filter((row) => row !== press.row);
+  const indicator = ruleDropIndicator(press.insertIndex, sourceIndex, remaining.length);
+  if (!indicator) {
+    setPolicyRuleDropIndicator(press, null, null);
+    return;
+  }
+  setPolicyRuleDropIndicator(
+    press,
+    remaining[indicator.index] || null,
+    indicator.position,
+  );
+}
+
+function positionPolicyRuleGhost(press, clientX, clientY) {
+  if (!press.ghost) {
+    return;
+  }
+  const x = clientX - press.offsetX - press.rect.left;
+  const y = clientY - press.offsetY - press.rect.top;
+  press.ghost.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+}
+
+function beginPolicyRuleDrag(press) {
+  if (state.policyRulePress !== press || press.phase !== "pending") {
+    return;
+  }
+  press.timer = 0;
+  if (!press.row.isConnected || !policyCurrent()) {
+    cancelPolicyRulePress();
+    return;
+  }
+  press.phase = "dragging";
+  const rect = press.row.getBoundingClientRect();
+  const ghost = press.row.cloneNode(true);
+  ghost.classList.remove("is-press-pending");
+  ghost.classList.add("policy-rule-drag-ghost");
+  ghost.removeAttribute("data-policy-rule-row");
+  ghost.setAttribute("aria-hidden", "true");
+  ghost.inert = true;
+  ghost.style.width = `${rect.width}px`;
+  ghost.style.left = `${rect.left}px`;
+  ghost.style.top = `${rect.top}px`;
+  document.body.appendChild(ghost);
+  press.ghost = ghost;
+  press.rect = rect;
+  press.offsetX = press.lastX - rect.left;
+  press.offsetY = press.lastY - rect.top;
+  press.previousScrollBehavior = document.documentElement.style.scrollBehavior;
+  document.documentElement.style.scrollBehavior = "auto";
+  press.row.classList.remove("is-press-pending");
+  press.row.classList.add("is-dragging");
+  document.body.classList.add("is-policy-rule-dragging");
+  try {
+    press.row.setPointerCapture(press.pointerId);
+  } catch {
+    // 少数环境不支持指针捕获，仍可依靠 window 上的监听完成拖拽。
+  }
+  window.getSelection()?.removeAllRanges();
+  positionPolicyRuleGhost(press, press.lastX, press.lastY);
+  updatePolicyRuleDropTarget(press, press.lastY);
+}
+
+function cancelPolicyRulePress() {
+  const press = state.policyRulePress;
+  if (!press) {
+    return;
+  }
+  state.policyRulePress = null;
+  if (press.timer) {
+    clearTimeout(press.timer);
+  }
+  if (press.scrollFrame) {
+    cancelAnimationFrame(press.scrollFrame);
+  }
+  press.row?.classList.remove("is-press-pending", "is-dragging");
+  if (press.targetRow) {
+    press.targetRow.classList.remove("is-drag-over-before", "is-drag-over-after");
+  }
+  press.ghost?.remove();
+  document.body.classList.remove("is-policy-rule-dragging");
+  if (press.previousScrollBehavior !== undefined) {
+    document.documentElement.style.scrollBehavior = press.previousScrollBehavior;
+  }
+  try {
+    if (press.row?.hasPointerCapture?.(press.pointerId)) {
+      press.row.releasePointerCapture(press.pointerId);
+    }
+  } catch {
+    // 指针或元素已经失效时无需释放。
+  }
+}
+
+function handlePolicyRulePointerDown(event) {
+  if (event.button !== 0 || !event.isPrimary || event.pointerType === "touch") {
+    return;
+  }
+  const row = event.target.closest?.("[data-policy-rule-row]");
+  if (!row || !dom.pageRoot.contains(row)) {
+    return;
+  }
+  if (
+    event.target.closest(
+      "button, a, input, select, textarea, label, option, [contenteditable='true'], .policy-rule-controls, .policy-rule-actions",
+    )
+  ) {
+    return;
+  }
+  const policy = policyCurrent();
+  const index = Number(row.dataset.policyRuleRow);
+  if (!policy || state.policyTab !== "rules" || !Number.isInteger(index) || !policy.rules[index]) {
+    return;
+  }
+  cancelPolicyRulePress();
+  const press = {
+    phase: "pending",
+    pointerId: event.pointerId,
+    row,
+    sourceIndex: index,
+    insertIndex: index,
+    startX: event.clientX,
+    startY: event.clientY,
+    lastX: event.clientX,
+    lastY: event.clientY,
+    timer: 0,
+    ghost: null,
+    rect: null,
+    offsetX: 0,
+    offsetY: 0,
+    targetRow: null,
+    targetPosition: null,
+    scrollSpeed: 0,
+    scrollFrame: 0,
+    scrollTime: 0,
+    previousScrollBehavior: undefined,
+  };
+  state.policyRulePress = press;
+  row.classList.add("is-press-pending");
+  press.timer = window.setTimeout(() => beginPolicyRuleDrag(press), RULE_DRAG_HOLD_MS);
+}
+
+function handlePolicyRulePointerMove(event) {
+  const press = state.policyRulePress;
+  if (!press || event.pointerId !== press.pointerId) {
+    return;
+  }
+  if (event.pointerType === "mouse" && event.buttons === 0) {
+    cancelPolicyRulePress();
+    return;
+  }
+  press.lastX = event.clientX;
+  press.lastY = event.clientY;
+  if (press.phase === "pending") {
+    if (Math.hypot(event.clientX - press.startX, event.clientY - press.startY) > RULE_DRAG_SLOP_PX) {
+      cancelPolicyRulePress();
+    }
+    return;
+  }
+  if (press.phase !== "dragging") {
+    return;
+  }
+  if (press.row.isConnected === false) {
+    cancelPolicyRulePress();
+    return;
+  }
+  if (event.cancelable) {
+    event.preventDefault();
+  }
+  positionPolicyRuleGhost(press, event.clientX, event.clientY);
+  updatePolicyRuleDropTarget(press, event.clientY);
+  press.scrollSpeed = policyRuleDragSpeed(event.clientY);
+  if (press.scrollSpeed) {
+    queuePolicyRuleAutoScroll(press);
+  } else {
+    stopPolicyRuleAutoScroll(press);
+  }
+}
+
+function handlePolicyRulePointerUp(event) {
+  const press = state.policyRulePress;
+  if (!press || event.pointerId !== press.pointerId) {
+    return;
+  }
+  if (press.phase !== "dragging") {
+    cancelPolicyRulePress();
+    return;
+  }
+  if (event.cancelable) {
+    event.preventDefault();
+  }
+  const policy = policyCurrent();
+  const sourceIndex = press.sourceIndex;
+  const insertIndex = press.insertIndex;
+  const changed =
+    Boolean(policy) &&
+    press.row.isConnected !== false &&
+    Number.isInteger(sourceIndex) &&
+    Number.isInteger(insertIndex) &&
+    insertIndex !== sourceIndex;
+  cancelPolicyRulePress();
+  if (!changed) {
+    return;
+  }
+  policy.rules = moveRuleByInsertIndex(policy.rules, sourceIndex, insertIndex);
+  state.policyDirty = true;
+  renderPoliciesPage(false);
+}
+
+function handlePolicyRulePointerCancel(event) {
+  const press = state.policyRulePress;
+  if (press && event.pointerId === press.pointerId) {
+    cancelPolicyRulePress();
+  }
+}
+
+function handlePolicyRuleScroll() {
+  const press = state.policyRulePress;
+  if (press?.phase === "dragging" && press.row.isConnected !== false) {
+    updatePolicyRuleDropTarget(press, press.lastY);
+  }
 }
 
 collectDom();
