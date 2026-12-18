@@ -33,6 +33,15 @@ class FetchResult:
     subscription_userinfo: Optional[str] = None
 
 
+@dataclass
+class FetchBytesResult:
+    data: bytes
+    status: int
+    content_type: str
+    final_host: str
+    byte_count: int
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -173,6 +182,78 @@ def fetch_subscription(
         except OSError:
             raise SubscriptionFetchError("订阅站点连接失败") from None
     raise SubscriptionFetchError("订阅站点重定向层数过多")
+
+
+def fetch_bytes(
+    url: str,
+    *,
+    user_agent: str = DEFAULT_USER_AGENT,
+    proxy_url: Optional[str] = None,
+    timeout: float = DEFAULT_TIMEOUT,
+    allow_private: bool = False,
+    max_redirects: int = 5,
+) -> FetchBytesResult:
+    """获取原始字节内容（用于 MRS 等二进制规则集）；默认直连，不读取环境变量代理。"""
+
+    if proxy_url:
+        proxy_handler = urllib.request.ProxyHandler(
+            {"http": proxy_url, "https": proxy_url}
+        )
+    else:
+        proxy_handler = urllib.request.ProxyHandler({})
+    opener = urllib.request.build_opener(proxy_handler, _NoRedirect())
+
+    current_url = _check_url(
+        url,
+        allow_private=allow_private,
+        resolve=not bool(proxy_url),
+    )
+    for _ in range(max_redirects + 1):
+        request = urllib.request.Request(
+            current_url,
+            headers={
+                "User-Agent": user_agent,
+                "Accept": "*/*",
+                "Accept-Encoding": "identity",
+            },
+        )
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                data = response.read(MAX_RESPONSE_BYTES + 1)
+                if len(data) > MAX_RESPONSE_BYTES:
+                    raise SubscriptionFetchError("规则集响应超过 16 MB 上限")
+                final_url = response.geturl()
+                return FetchBytesResult(
+                    data=data,
+                    status=getattr(response, "status", 200),
+                    content_type=response.headers.get("Content-Type", ""),
+                    final_host=urllib.parse.urlsplit(final_url).hostname or "",
+                    byte_count=len(data),
+                )
+        except urllib.error.HTTPError as exc:
+            if exc.code in (301, 302, 303, 307, 308):
+                location = exc.headers.get("Location")
+                if not location:
+                    raise SubscriptionFetchError(
+                        f"规则集站点返回 HTTP {exc.code}，但没有重定向地址"
+                    ) from None
+                current_url = urllib.parse.urljoin(current_url, location)
+                current_url = _check_url(
+                    current_url,
+                    allow_private=allow_private,
+                    resolve=not bool(proxy_url),
+                )
+                continue
+            raise SubscriptionFetchError(f"规则集站点返回 HTTP {exc.code}") from None
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, (TimeoutError, socket.timeout)):
+                raise SubscriptionFetchError("下载规则集超时") from None
+            raise SubscriptionFetchError("规则集站点不可达") from None
+        except (TimeoutError, socket.timeout):
+            raise SubscriptionFetchError("下载规则集超时") from None
+        except OSError:
+            raise SubscriptionFetchError("规则集站点连接失败") from None
+    raise SubscriptionFetchError("规则集站点重定向层数过多")
 
 
 def validate_proxy_url(proxy_url: str) -> str:

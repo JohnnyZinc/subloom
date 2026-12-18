@@ -26,10 +26,12 @@ from .fetcher import (
 )
 from . import subscriptions as subscriptions_service
 from . import policies as policies_service
+from . import domain_test as domain_test_service
 from . import base_configs as base_configs_service
 from .base_configs import BaseConfigError
 from . import deliveries as deliveries_service
 from .deliveries import DeliveryError
+from .domain_test import DomainTestError
 from .policies import PolicyServiceError
 from .rule_catalog_sync import start_rule_catalog_sync_scheduler
 from .subscription_sync_scheduler import start_subscription_sync_scheduler
@@ -285,6 +287,8 @@ class ConsoleHandler(SimpleHTTPRequestHandler):
             self._api_error(exc.status, exc.message)
         except DeliveryError as exc:
             self._api_error(exc.status, exc.message)
+        except DomainTestError as exc:
+            self._api_error(exc.status, exc.message)
         except (BrokenPipeError, ConnectionResetError):
             return
         except Exception:
@@ -517,6 +521,18 @@ class ConsoleHandler(SimpleHTTPRequestHandler):
                     self.config.db_path, payload
                 )
                 self._send_json(201, {"ok": True, **detail})
+                return
+            if path == "/api/policies/domain-test":
+                payload = self._read_json()
+                result = domain_test_service.test_policy_domain(
+                    self.config.db_path,
+                    payload.get("policy"),
+                    payload.get("domain"),
+                    proxy_url=self._effective_fetch_proxy(),
+                    timeout=min(float(self.config.timeout), 12.0),
+                    allow_private=self.config.allow_private_targets,
+                )
+                self._send_json(200, {"ok": True, **result})
                 return
             if path == "/api/base-configs":
                 payload = self._read_json()

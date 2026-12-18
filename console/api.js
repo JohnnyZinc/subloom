@@ -77,6 +77,8 @@ export const api = {
   updatePolicy: (id, payload) =>
     request(`/api/policies/${id}`, { method: "PUT", body: payload }),
   deletePolicy: (id) => request(`/api/policies/${id}`, { method: "DELETE" }),
+  testPolicyDomain: (payload) =>
+    request("/api/policies/domain-test", { method: "POST", body: payload }),
   listPolicyTemplates: () => request("/api/policy-templates"),
   listRuleSets: () => request("/api/rule-sets"),
   createRuleSet: (payload) =>

@@ -156,6 +156,12 @@ const state = {
   policyDragKey: null,
   policyDragTarget: null,
   policyRulePress: null,
+  policyTestDomain: "",
+  policyTestLoading: false,
+  policyTestResult: null,
+  policyTestError: "",
+  policyTestSignature: "",
+  policyTestRequestSeq: 0,
   baseConfigs: [],
   baseConfigsLoaded: false,
   baseConfigId: null,
@@ -437,6 +443,7 @@ function returnToLogin(message = "") {
   state.policyRuleSetQuery = "";
   state.policyDragKey = null;
   state.policyDragTarget = null;
+  resetPolicyTestState();
   state.baseConfigs = [];
   state.baseConfigsLoaded = false;
   state.baseConfigId = null;
@@ -3400,6 +3407,10 @@ function handlePageInput(event) {
     markBaseConfigDirty();
     return;
   }
+  if (event.target.matches?.("[data-policy-domain-test-input]")) {
+    state.policyTestDomain = event.target.value;
+    return;
+  }
   if (event.target.id === "policyRuleSetSearch") {
     state.policyRuleSetQuery = event.target.value;
     filterPolicyRuleSetRows(event.target.value);
@@ -3445,6 +3456,7 @@ function bindEvents() {
   dom.pageRoot.addEventListener("change", handlePageChange);
   dom.pageRoot.addEventListener("input", handlePageInput);
   dom.pageRoot.addEventListener("submit", handleSettingsSubmit);
+  dom.pageRoot.addEventListener("submit", handlePolicyDomainTestSubmit);
   dom.pageRoot.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" && event.key !== " ") {
       return;
@@ -3851,7 +3863,7 @@ async function loadPoliciesPage(seq) {
     state.policyId = null;
     state.policyDetail = null;
     state.policyDirty = false;
-    if (!["groups", "rules"].includes(state.policyTab)) {
+    if (!["groups", "rules", "test"].includes(state.policyTab)) {
       state.policyTab = "groups";
     }
     renderPoliciesPage(true);
@@ -3983,6 +3995,7 @@ function renderPolicyTabs(policy) {
   const tabs = [
     ["groups", "策略组", policy.groups.length],
     ["rules", "分流规则", policy.rules.length],
+    ["test", "域名测试", null],
   ];
   return `
     <div class="policy-tabs" role="tablist" aria-label="策略与分流分区">
@@ -3990,7 +4003,7 @@ function renderPolicyTabs(policy) {
         .map(
           ([key, label, count]) => `
             <button class="policy-tab ${state.policyTab === key ? "is-active" : ""}" type="button" role="tab" aria-selected="${state.policyTab === key}" data-policy-action="set-policy-tab" data-tab="${key}">
-              <span>${esc(label)}</span><span class="policy-tab-count">${formatNumber(count)}</span>
+              <span>${esc(label)}</span>${count === null ? "" : `<span class="policy-tab-count">${formatNumber(count)}</span>`}
             </button>
           `,
         )
@@ -4150,6 +4163,8 @@ function renderPoliciesPage(animate = true) {
   let tabBody = "";
   if (state.policyTab === "groups") {
     tabBody = renderPolicyGroupsTab(policy);
+  } else if (state.policyTab === "test") {
+    tabBody = renderPolicyTestTab(policy);
   } else {
     tabBody = renderPolicyRulesTab(policy);
   }
@@ -4230,6 +4245,242 @@ function renderPolicyRulesTab(policy) {
       </div>
     </section>
   `;
+}
+
+/* ---------- policy domain test ---------- */
+
+function policyDraftPayload(policy) {
+  return {
+    groups: policy.groups,
+    rules: policy.rules,
+    match_target: policy.match_target,
+  };
+}
+
+function policyDraftSignature(policy) {
+  return JSON.stringify(policyDraftPayload(policy));
+}
+
+function resetPolicyTestState() {
+  state.policyTestRequestSeq += 1;
+  state.policyTestDomain = "";
+  state.policyTestLoading = false;
+  state.policyTestResult = null;
+  state.policyTestError = "";
+  state.policyTestSignature = "";
+}
+
+function renderPolicyRouteSteps(route) {
+  const steps = Array.isArray(route?.steps) ? route.steps : [];
+  if (!steps.length) {
+    return `<div class="policy-domain-test-empty">没有可展示的策略路径。</div>`;
+  }
+  return `<div class="policy-domain-route" role="list" aria-label="策略路径">${steps
+    .map((step, index) => {
+      const kindLabel =
+        step.kind === "group"
+          ? step.group_type || "group"
+          : step.kind === "builtin"
+            ? "内置出口"
+            : step.kind === "node"
+              ? "节点"
+              : "未知";
+      const dynamic = ["url-test", "fallback", "load-balance"].includes(step.group_type);
+      const candidateText =
+        dynamic && step.candidate_count
+          ? ` · ${formatNumber(step.candidate_count)} 个候选`
+          : "";
+      return `
+        <div class="policy-domain-route-step ${index === steps.length - 1 ? "is-terminal" : ""} ${step.kind === "builtin" ? "is-builtin" : ""}" role="listitem">
+          <span class="policy-domain-route-step-top">
+            <span class="policy-domain-route-kind">${esc(kindLabel)}</span>
+            <strong>${esc(step.name || "—")}</strong>
+          </span>
+          ${step.note ? `<span class="policy-domain-route-step-note">${esc(step.note)}${candidateText}</span>` : ""}
+        </div>
+        ${index < steps.length - 1 ? `<span class="policy-domain-route-arrow" aria-hidden="true">→</span>` : ""}
+      `;
+    })
+    .join("")}</div>`;
+}
+
+function policyDomainRouteTerminalNote(route) {
+  const terminal = route?.terminal;
+  if (terminal === "dynamic") {
+    return "路径按策略组的默认成员顺序静态推导；url-test / fallback / load-balance 组的最终节点由客户端运行时决定，手动切换过策略组后实际出口也可能不同。";
+  }
+  if (["empty", "missing", "cycle"].includes(terminal)) {
+    return "路径推导在当前策略组中断，请检查该策略组是否还有可用成员。";
+  }
+  return "路径按策略组的默认成员顺序推导（select 取第一个成员，节点按当前节点库顺序）；客户端里手动切换过策略组后，实际出口可能不同。";
+}
+
+function policyDomainUndeterminedHtml(undetermined) {
+  if (!undetermined.length) {
+    return "";
+  }
+  return `
+    <div class="policy-domain-warning">
+      <div class="policy-domain-warning-head">
+        <strong>有 ${formatNumber(undetermined.length)} 条规则无法仅凭域名判断</strong>
+        <span>这些规则排在命中结果之前，需要目标 IP、端口、进程或入站连接等额外信息，测试时已跳过；客户端实际运行时可能先命中它们，实际出口可能不同。</span>
+      </div>
+      <details class="policy-domain-warning-details">
+        <summary>查看未判断的规则</summary>
+        <ul>
+          ${undetermined
+            .map(
+              (item) => `
+                <li>
+                  <span class="policy-domain-undetermined-number">#${esc(item.rule_number)}</span>
+                  <code>${esc(item.expression || "")}</code>
+                  <span class="policy-domain-undetermined-reason">${esc(item.reason || "")}</span>
+                </li>
+              `,
+            )
+            .join("")}
+        </ul>
+      </details>
+    </div>
+  `;
+}
+
+function renderPolicyDomainTestResult(result) {
+  const matched = result?.matched || {};
+  const target = matched.target || {};
+  const undetermined = Array.isArray(result?.undetermined) ? result.undetermined : [];
+  const stats = result?.stats || {};
+  const isMatch = matched.kind === "match";
+  const badge = isMatch ? "命中 MATCH" : `命中规则 #${matched.rule_number}`;
+  const ruleLabel = isMatch
+    ? "未命中域名规则，使用兜底规则"
+    : matched.kind === "rule_set"
+      ? "命中的规则（规则集）"
+      : "命中的规则（自定义）";
+  const checked = Number(stats.checked_domain_rules || 0);
+  return `
+    <div class="policy-domain-result">
+      <div class="policy-domain-result-head">
+        <div class="policy-domain-result-domain">
+          <span class="policy-domain-result-kicker">测试域名</span>
+          <strong class="mono">${esc(result?.domain || "")}</strong>
+        </div>
+        <span class="policy-domain-result-badge ${isMatch ? "is-match" : ""}">${esc(badge)}</span>
+      </div>
+      <div class="policy-domain-rule">
+        <div class="policy-domain-rule-label">${esc(ruleLabel)}</div>
+        <code class="policy-domain-rule-expression">${esc(matched.expression || "")}</code>
+        <div class="policy-domain-rule-target">规则出口 → <strong>${esc(target.name || "—")}</strong></div>
+      </div>
+      <div class="policy-domain-route-block">
+        <div class="policy-domain-route-title">策略路径</div>
+        ${renderPolicyRouteSteps(result?.route)}
+        <p class="policy-domain-route-note">${esc(policyDomainRouteTerminalNote(result?.route))}</p>
+      </div>
+      ${policyDomainUndeterminedHtml(undetermined)}
+      <div class="policy-domain-result-foot">已按顺序检查 ${formatNumber(checked)} 条域名规则${undetermined.length ? `；${formatNumber(undetermined.length)} 条需要额外信息的规则未参与判断` : ""}。</div>
+    </div>
+  `;
+}
+
+function renderPolicyTestTab(policy) {
+  const signature = policyDraftSignature(policy);
+  if (state.policyTestResult && state.policyTestSignature !== signature) {
+    state.policyTestResult = null;
+    state.policyTestError = "";
+  }
+  const enabledCount = policy.rules.filter((rule) => rule.enabled !== false).length;
+  const disabledCount = policy.rules.length - enabledCount;
+  const busy = state.policyTestLoading;
+  let body;
+  if (busy) {
+    body = `<div class="policy-domain-test-status"><span class="load-spinner" aria-hidden="true"></span><span>正在按规则顺序匹配，并加载需要的规则集…</span></div>`;
+  } else if (state.policyTestError) {
+    body = `<div class="policy-domain-test-error" role="alert"><strong>测试未完成</strong><p>${esc(state.policyTestError)}</p></div>`;
+  } else if (state.policyTestResult) {
+    body = renderPolicyDomainTestResult(state.policyTestResult);
+  } else {
+    body = `<div class="policy-domain-test-empty">输入一个具体域名开始测试，例如 <code>www.google.com</code>。测试按当前方案（包含尚未保存的修改）的分流规则顺序模拟匹配。</div>`;
+  }
+  return `
+    <section class="policy-section policy-test-section">
+      <div class="policy-section-head">
+        <div>
+          <h3>域名测试</h3>
+          <p>输入一个具体域名，按当前方案的分流规则顺序模拟匹配（包含未保存的修改），查看命中的规则以及出口策略组的完整路径。</p>
+        </div>
+      </div>
+      <form class="policy-domain-test-form" data-policy-domain-test-form novalidate>
+        <label class="policy-domain-test-label" for="policyDomainTestInput">测试域名</label>
+        <input class="text-input mono-input policy-domain-test-input" id="policyDomainTestInput" name="domain" type="text" value="${esc(state.policyTestDomain || "")}" placeholder="例如 www.google.com" autocomplete="off" autocapitalize="off" spellcheck="false" data-policy-domain-test-input ${busy ? "disabled" : ""}>
+        <button class="btn btn-primary btn-sm" type="submit" ${busy ? "disabled" : ""}>${busy ? "测试中…" : "开始测试"}</button>
+      </form>
+      <div class="policy-domain-test-meta">
+        <span>当前方案：${formatNumber(enabledCount)} 条启用规则${disabledCount ? `，${formatNumber(disabledCount)} 条已停用` : ""}</span>
+        <span>仅按域名相关规则判断；IP、端口、进程等规则无法仅凭域名确定，会在结果中提示。</span>
+      </div>
+      ${body}
+    </section>
+  `;
+}
+
+function handlePolicyDomainTestSubmit(event) {
+  const form = event.target.closest?.("[data-policy-domain-test-form]");
+  if (!form) {
+    return;
+  }
+  event.preventDefault();
+  runPolicyDomainTest();
+}
+
+async function runPolicyDomainTest() {
+  const policy = policyCurrent();
+  if (!policy || state.policyTestLoading) {
+    return;
+  }
+  const input = $("[data-policy-domain-test-input]", dom.pageRoot);
+  const domain = String(input ? input.value : state.policyTestDomain || "").trim();
+  state.policyTestDomain = domain;
+  if (!domain) {
+    state.policyTestError = "请输入要测试的域名";
+    state.policyTestResult = null;
+    renderPoliciesPage(false);
+    $("[data-policy-domain-test-input]", dom.pageRoot)?.focus();
+    return;
+  }
+  const seq = ++state.policyTestRequestSeq;
+  const policyId = state.policyId;
+  const signature = policyDraftSignature(policy);
+  state.policyTestLoading = true;
+  state.policyTestError = "";
+  state.policyTestResult = null;
+  renderPoliciesPage(false);
+  try {
+    const data = await api.testPolicyDomain({
+      domain,
+      policy: policyDraftPayload(policy),
+    });
+    if (seq !== state.policyTestRequestSeq || state.policyId !== policyId) {
+      return;
+    }
+    state.policyTestResult = data;
+    state.policyTestSignature = signature;
+  } catch (error) {
+    if (seq !== state.policyTestRequestSeq || state.policyId !== policyId) {
+      return;
+    }
+    if (accountHandler(error)) {
+      return;
+    }
+    state.policyTestError = error.message || "域名测试失败";
+  } finally {
+    if (seq === state.policyTestRequestSeq) {
+      state.policyTestLoading = false;
+      if (state.user && state.route === "/policies" && state.policyId === policyId) {
+        renderPoliciesPage(false);
+      }
+    }
+  }
 }
 
 function renderPolicyRuleSetsTab(policy) {
@@ -4924,6 +5175,7 @@ async function openPolicyEditor(id) {
   state.policyDetail = null;
   state.policyDirty = false;
   state.policyTab = "groups";
+  resetPolicyTestState();
   renderPoliciesPage(false);
   try {
     const detail = await api.getPolicy(numeric);
@@ -4959,6 +5211,7 @@ async function backToPolicyList() {
   state.policyDetail = null;
   state.policyDirty = false;
   state.policyTab = "groups";
+  resetPolicyTestState();
   await loadPoliciesPage(state.routeSeq);
 }
 
